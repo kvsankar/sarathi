@@ -3,25 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sarathi: Agent-Steered SDLC</title>
+  <title>Sarathi Process Trees</title>
   <style>
     :root {
-      --bg: #eef2f6;
-      --card: #ffffff;
-      --ink: #17202a;
-      --muted: #617080;
-      --line: #d7dee8;
-      --blue: #2457a6;
-      --amber: #a46800;
-      --green: #1d7a58;
-      --violet: #6650a4;
-      --red: #a63d40;
-      --soft-blue: #f1f6fd;
-      --soft-amber: #fff7e8;
-      --soft-green: #eef8f3;
-      --soft-violet: #f5f2ff;
-      --soft-red: #fff1f1;
-      --shadow: 0 12px 28px rgba(23, 32, 42, 0.08);
+      --bg: #eef2f5;
+      --surface: #ffffff;
+      --ink: #17212b;
+      --muted: #5f6f7e;
+      --line: #cbd4dc;
+      --product: #2457a6;
+      --feature: #9a6200;
+      --slice: #197653;
+      --spec: #2457a6;
+      --spec-bg: #edf4fd;
+      --design: #9a6200;
+      --design-bg: #fff6e3;
+      --plan: #197653;
+      --plan-bg: #eaf7f1;
+      --code: #6247a8;
+      --code-bg: #f2effc;
+      --allocation: #52616f;
+      --allocation-bg: #f0f3f5;
+      --ready: #18794e;
+      --ready-bg: #dff3e8;
+      --waiting: #7a5d00;
+      --waiting-bg: #fff0bc;
+      font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+      line-height: 1.4;
     }
 
     * {
@@ -32,248 +40,443 @@
       margin: 0;
       background: var(--bg);
       color: var(--ink);
-      font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
-      line-height: 1.45;
+    }
+
+    a {
+      color: var(--product);
+      font-weight: 700;
+      text-underline-offset: 3px;
     }
 
     main {
-      width: calc(100% - 28px);
+      width: min(1180px, calc(100% - 28px));
       margin: 0 auto;
-      padding: 24px 0 36px;
+      padding: 24px 0 40px;
     }
 
-    header,
-    section {
-      margin-top: 14px;
-      padding: 20px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: var(--card);
-      box-shadow: var(--shadow);
+    header {
+      padding: 0 0 18px;
+      border-bottom: 1px solid var(--line);
     }
 
     h1,
     h2,
+    h3,
     p {
       margin: 0;
     }
 
     h1 {
-      font-size: clamp(2rem, 4vw, 3.1rem);
-      line-height: 1.08;
+      font-size: 2.4rem;
+      line-height: 1.1;
       letter-spacing: 0;
     }
 
     h2 {
-      margin-bottom: 10px;
-      font-size: 1.2rem;
+      font-size: 1.15rem;
+      letter-spacing: 0;
     }
 
-    p {
-      color: var(--muted);
-    }
-
-    code {
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: #eaf0f7;
-      color: #1f3854;
-      font-family: "Cascadia Code", Consolas, monospace;
-      font-size: 0.92em;
+    h3 {
+      font-size: 0.92rem;
+      letter-spacing: 0;
     }
 
     .lede {
-      max-width: 920px;
-      margin-top: 8px;
-      font-size: 1.04rem;
-    }
-
-    .prompt {
-      margin-top: 14px;
-      padding: 12px 14px;
-      border: 1px solid #b9c9de;
-      border-left: 5px solid var(--blue);
-      border-radius: 8px;
-      background: var(--soft-blue);
-      color: #27394d;
-      font-weight: 700;
-    }
-
-    .legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      min-height: 28px;
-      padding: 3px 10px;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      background: #f7f9fc;
-      color: #334252;
-      font-size: 0.88rem;
-      font-weight: 800;
-    }
-
-    .tree-wrap {
-      overflow-x: hidden;
-      padding: 8px 0 2px;
-    }
-
-    svg {
-      display: block;
-      width: 100%;
-      max-width: 100%;
-      height: auto;
-    }
-
-    .node rect {
-      stroke-width: 1.5;
-      rx: 8;
-      ry: 8;
-    }
-
-    .node text {
-      fill: var(--ink);
-      font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
-      letter-spacing: 0;
-    }
-
-    .node .title {
-      font-size: 16px;
-      font-weight: 800;
-    }
-
-    .node .sub {
-      fill: var(--muted);
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .product rect {
-      fill: var(--soft-blue);
-      stroke: #93afd5;
-    }
-
-    .feature rect {
-      fill: var(--soft-amber);
-      stroke: #d2a756;
-    }
-
-    .slice rect {
-      fill: var(--soft-green);
-      stroke: #8fc2aa;
-    }
-
-    .impl rect {
-      fill: var(--soft-violet);
-      stroke: #b8aee2;
-    }
-
-    .blocker rect {
-      fill: var(--soft-red);
-      stroke: #daa0a0;
-    }
-
-    .edge {
-      fill: none;
-      stroke: #778394;
-      stroke-width: 1.8;
-      marker-end: url(#arrow);
-    }
-
-    .edge-label rect {
-      fill: #ffffff;
-      stroke: #cbd5e1;
-      rx: 9;
-      ry: 9;
-    }
-
-    .edge-label text {
-      fill: var(--blue);
-      font-family: "Cascadia Code", Consolas, monospace;
-      font-size: 12px;
-      font-weight: 800;
-    }
-
-    .col-label {
-      fill: #485565;
-      font-size: 13px;
-      font-weight: 900;
-      letter-spacing: 0;
-      text-transform: uppercase;
-    }
-
-    .note {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
-
-    .note-card {
-      padding: 12px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #f8fafc;
-    }
-
-    .note-card strong {
-      display: block;
-      margin-bottom: 4px;
-      color: var(--ink);
-    }
-
-    .matrix {
-      width: 100%;
-      border-collapse: collapse;
-      table-layout: fixed;
-      margin-top: 12px;
-      overflow-wrap: anywhere;
-      font-size: 0.92rem;
-    }
-
-    .matrix th,
-    .matrix td {
-      vertical-align: top;
-      padding: 10px;
-      border: 1px solid var(--line);
-      text-align: left;
-    }
-
-    .matrix th {
-      background: #f1f5f9;
-      color: #334252;
-      font-size: 0.82rem;
-      text-transform: uppercase;
-    }
-
-    .matrix td {
+      max-width: 820px;
+      margin-top: 7px;
       color: var(--muted);
     }
 
-    .matrix .scope {
+    .header-row {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .legend {
+      display: grid;
+      gap: 8px;
+      margin-top: 14px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px 14px;
+    }
+
+    .legend-label {
+      flex: 0 0 190px;
       color: var(--ink);
+    }
+
+    .key {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .key::before {
+      width: 18px;
+      height: 13px;
+      border: 1px solid var(--line);
+      border-left-width: 4px;
+      border-radius: 2px;
+      content: "";
+    }
+
+    .key-spec::before {
+      border-left-color: var(--spec);
+      background: var(--spec-bg);
+    }
+
+    .key-design::before {
+      border-left-color: var(--design);
+      background: var(--design-bg);
+    }
+
+    .key-plan::before {
+      border-left-color: var(--plan);
+      background: var(--plan-bg);
+    }
+
+    .key-code::before {
+      border-left-color: var(--code);
+      background: var(--code-bg);
+    }
+
+    .rule {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-left: 4px solid var(--code);
+      background: var(--surface);
+      font-weight: 700;
+    }
+
+    section {
+      margin-top: 18px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .section-head p {
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-align: right;
+    }
+
+    .flow {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .node {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 11px;
+      border: 1px solid var(--line);
+      border-left-width: 4px;
+      border-radius: 4px;
+    }
+
+    .node strong,
+    .node small {
+      display: block;
+    }
+
+    .node strong {
+      margin-top: 7px;
+      font-size: 0.9rem;
+      overflow-wrap: anywhere;
+    }
+
+    .node small {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .artifact-spec {
+      border-left-color: var(--spec);
+      background: var(--spec-bg);
+    }
+
+    .artifact-design {
+      border-left-color: var(--design);
+      background: var(--design-bg);
+    }
+
+    .artifact-plan {
+      border-left-color: var(--plan);
+      background: var(--plan-bg);
+    }
+
+    .artifact-code {
+      border-left-color: var(--code);
+      background: var(--code-bg);
+    }
+
+    .node-meta,
+    .identity-tags {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .node-meta {
+      justify-content: space-between;
+    }
+
+    .identity-tags {
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .level,
+    .kind {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 0.64rem;
       font-weight: 800;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+
+    .level {
+      border: 1px solid currentColor;
+      background: #ffffff;
+    }
+
+    .level-product { color: var(--product); }
+    .level-feature { color: var(--feature); }
+    .level-slice { color: var(--slice); }
+
+    .kind {
+      color: #465563;
+      background: rgb(255 255 255 / 72%);
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 2px 5px;
+      border-radius: 3px;
+      font-size: 0.66rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .approved,
+    .assessed,
+    .code-ready {
+      color: var(--ready);
+      background: var(--ready-bg);
+    }
+
+    .allocated,
+    .not-started {
+      color: var(--waiting);
+      background: var(--waiting-bg);
+    }
+
+    .arrow {
+      display: grid;
+      flex: 0 0 26px;
+      place-items: center;
+      color: #758391;
+      font-family: Consolas, monospace;
+      font-size: 1.2rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .arrow::before {
+      content: "\2192";
+    }
+
+    .branches {
+      display: grid;
+      gap: 12px;
+      margin: 16px 0 0 20px;
+      padding-left: 20px;
+      border-left: 2px solid #aab6c0;
+    }
+
+    .branch {
+      position: relative;
+    }
+
+    .branch::before {
+      position: absolute;
+      top: 16px;
+      left: -22px;
+      width: 20px;
+      border-top: 2px solid #aab6c0;
+      content: "";
+    }
+
+    .branch-label {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px 8px;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+
+    .branch-label code,
+    .allocation-key code {
+      border: 1px solid #aab6c0;
+      background: var(--allocation-bg);
+      color: var(--allocation);
+      font-weight: 800;
+    }
+
+    .branch-label strong {
+      color: var(--ink);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+    }
+
+    .allocation-key {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .allocation-arrow {
+      color: #758391;
+      font-family: Consolas, monospace;
+      font-weight: 800;
+    }
+
+    .nested {
+      display: grid;
+      gap: 8px;
+      margin: 9px 0 0 18px;
+      padding-left: 18px;
+      border-left: 2px solid #b7c2ca;
+    }
+
+    .nested .flow {
+      position: relative;
+    }
+
+    .nested .flow::before {
+      position: absolute;
+      top: 16px;
+      left: -20px;
+      width: 18px;
+      border-top: 2px solid #b7c2ca;
+      content: "";
+    }
+
+    .integration-branch {
+      padding-top: 11px;
+      border-top: 1px dashed var(--line);
+    }
+
+    .footnote {
+      margin-top: 14px;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    code {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: #e8edf2;
+      color: #294158;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 0.9em;
     }
 
     @media (max-width: 760px) {
       main {
-        width: min(100% - 18px, 1280px);
-        padding-top: 12px;
+        width: min(100% - 18px, 1180px);
+        padding-top: 14px;
       }
 
-      header,
+      h1 {
+        font-size: 2rem;
+      }
+
+      .header-row,
+      .section-head {
+        align-items: start;
+        flex-direction: column;
+      }
+
+      .section-head p {
+        text-align: left;
+      }
+
+      .legend-label {
+        flex-basis: 100%;
+      }
+
       section {
         padding: 14px;
       }
 
-      .note {
-        grid-template-columns: 1fr;
+      .flow {
+        flex-direction: column;
+      }
+
+      .node {
+        flex: 0 0 auto;
+        min-height: auto;
+      }
+
+      .arrow {
+        min-height: 16px;
+        transform: rotate(90deg);
+      }
+
+      .branches {
+        margin-left: 7px;
+        padding-left: 14px;
+      }
+
+      .branch::before {
+        left: -16px;
+        width: 14px;
+      }
+
+      .nested {
+        margin-left: 7px;
+        padding-left: 14px;
+      }
+
+      .nested .flow::before {
+        left: -16px;
+        width: 14px;
       }
     }
   </style>
@@ -281,286 +484,419 @@
 <body>
   <main>
     <header>
-      <h1>Sarathi</h1>
-      <p class="lede">
-        Agent-Steered SDLC for resumable, reviewable software delivery.
-      </p>
-      <p class="lede">
-        Example product: a Facebook-style social app. Follow the arrows: each edge names the
-        command that turns one artifact into the next.
-      </p>
-      <div class="prompt">
-        Prompt: "Build a social app where users can create profiles, post updates, react,
-        comment, and see a personalized feed."
+      <div class="header-row">
+        <div>
+          <h1>Sarathi process</h1>
+          <p class="lede">Two examples show how artifact status expands from intent into
+          code and executable evidence.</p>
+        </div>
+        <a href="sdlc-status.html">Open live project status</a>
       </div>
-      <div class="legend" aria-label="Legend">
-        <span class="pill">Blue = Product/System</span>
-        <span class="pill">Amber = Feature/Component</span>
-        <span class="pill">Green = Slice/Change</span>
-        <span class="pill">Purple = PR + code + tests</span>
+      <div class="legend" aria-label="Diagram encoding">
+        <div class="legend-row">
+          <span class="legend-label">Background = artifact type</span>
+          <span class="key key-spec">Spec</span>
+          <span class="key key-design">Design</span>
+          <span class="key key-plan">Plan</span>
+          <span class="key key-code">Code + tests</span>
+        </div>
+        <div class="legend-row">
+          <span class="legend-label">Level tag = work scope</span>
+          <span class="level level-product">Product</span>
+          <span class="level level-feature">Feature</span>
+          <span class="level level-slice">Slice</span>
+          <span>Status badge = workflow state</span>
+        </div>
+        <div class="legend-row">
+          <span class="legend-label"><code>WORK-*</code> = parent allocation</span>
+          <span class="allocation-key"><code>WORK-EXAMPLE</code> Parent plan
+            <span class="allocation-arrow">&rarr;</span> Child artifact chain</span>
+        </div>
       </div>
+      <p class="rule">Only code-ready leaves invoke <code>/code-create</code>. Those leaves
+      may implement test obligations owned by any ancestor.</p>
     </header>
 
-    <section>
-      <h2>Example Artifact Tree</h2>
-      <div class="tree-wrap" role="img" aria-label="Left to right SDLC artifact tree">
-        <svg viewBox="0 0 1610 760" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#778394"/>
-            </marker>
-          </defs>
-
-          <text x="40" y="26" class="col-label">Request</text>
-          <text x="320" y="26" class="col-label">Product/System</text>
-          <text x="640" y="26" class="col-label">Feature/Component</text>
-          <text x="990" y="26" class="col-label">Slice/Change</text>
-          <text x="1320" y="26" class="col-label">Implementation</text>
-
-          <g class="node product" transform="translate(40 68)">
-            <rect width="170" height="92"/>
-            <text x="14" y="28" class="title">Product ask</text>
-            <text x="14" y="52" class="sub">Facebook clone</text>
-            <text x="14" y="72" class="sub">social app MVP</text>
-          </g>
-
-          <g class="node product" transform="translate(320 52)">
-            <rect width="210" height="122"/>
-            <text x="14" y="28" class="title">Product spec</text>
-            <text x="14" y="52" class="sub">spec.md</text>
-            <text x="14" y="72" class="sub">needs, non-goals, NFRs</text>
-            <text x="14" y="92" class="sub">Readiness: decomposable</text>
-          </g>
-
-          <g class="node product" transform="translate(320 230)">
-            <rect width="210" height="122"/>
-            <text x="14" y="28" class="title">System HLD</text>
-            <text x="14" y="52" class="sub">design.md + ADRs</text>
-            <text x="14" y="72" class="sub">web, API, feed service</text>
-            <text x="14" y="92" class="sub">Readiness: decomposable</text>
-          </g>
-
-          <g class="node product" transform="translate(320 408)">
-            <rect width="210" height="122"/>
-            <text x="14" y="28" class="title">Breakdown plan</text>
-            <text x="14" y="52" class="sub">plan.md</text>
-            <text x="14" y="72" class="sub">WORK-PROFILE / POST</text>
-            <text x="14" y="92" class="sub">WORK-FEED</text>
-          </g>
-
-          <g class="node feature" transform="translate(640 90)">
-            <rect width="220" height="112"/>
-            <text x="14" y="28" class="title">Profile feature</text>
-            <text x="14" y="52" class="sub">feature spec + design</text>
-            <text x="14" y="72" class="sub">identity, privacy, edit flow</text>
-            <text x="14" y="92" class="sub">Readiness: decomposable</text>
-          </g>
-
-          <g class="node feature" transform="translate(640 280)">
-            <rect width="220" height="112"/>
-            <text x="14" y="28" class="title">Posting component</text>
-            <text x="14" y="52" class="sub">feature spec + design</text>
-            <text x="14" y="72" class="sub">posts, reactions, comments</text>
-            <text x="14" y="92" class="sub">Readiness: decomposable</text>
-          </g>
-
-          <g class="node feature" transform="translate(640 470)">
-            <rect width="220" height="112"/>
-            <text x="14" y="28" class="title">Feed feature</text>
-            <text x="14" y="52" class="sub">feature spec + HLD/LLD</text>
-            <text x="14" y="72" class="sub">ranking, pagination, cache</text>
-            <text x="14" y="92" class="sub">Readiness: decomposable</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 42)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Edit profile slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 158)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Privacy settings slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 274)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Create post slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 390)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Comment/reaction slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 506)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Ranked feed slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node slice" transform="translate(990 622)">
-            <rect width="230" height="96"/>
-            <text x="14" y="27" class="title">Infinite scroll slice</text>
-            <text x="14" y="50" class="sub">slice spec + LLD</text>
-            <text x="14" y="70" class="sub">Readiness: code-ready</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 42)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-PROFILE-EDIT</text>
-            <text x="14" y="50" class="sub">unit, contract, UI tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 158)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-PRIVACY-SETTINGS</text>
-            <text x="14" y="50" class="sub">auth + acceptance tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 274)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-POST-CREATE</text>
-            <text x="14" y="50" class="sub">API, DB, UI tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 390)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-SOCIAL-REACT</text>
-            <text x="14" y="50" class="sub">contract + integration tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 506)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-FEED-RANKING</text>
-            <text x="14" y="50" class="sub">ranking + perf tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <g class="node impl" transform="translate(1320 622)">
-            <rect width="250" height="96"/>
-            <text x="14" y="27" class="title">PR-SCROLL-INFINITE</text>
-            <text x="14" y="50" class="sub">e2e + accessibility tests</text>
-            <text x="14" y="70" class="sub">code + /code-assess</text>
-          </g>
-
-          <path class="edge" d="M210 114 C250 114 280 113 320 113"/>
-          <g class="edge-label" transform="translate(222 86)">
-            <rect width="96" height="22"/>
-            <text x="10" y="15">/spec-create</text>
-          </g>
-
-          <path class="edge" d="M425 174 C425 197 425 207 425 230"/>
-          <g class="edge-label" transform="translate(438 193)">
-            <rect width="98" height="22"/>
-            <text x="10" y="15">/design-create</text>
-          </g>
-
-          <path class="edge" d="M425 352 C425 375 425 385 425 408"/>
-          <g class="edge-label" transform="translate(438 371)">
-            <rect width="88" height="22"/>
-            <text x="10" y="15">/plan-create</text>
-          </g>
-
-          <path class="edge" d="M530 464 C578 464 592 146 640 146"/>
-          <path class="edge" d="M530 469 C585 469 590 336 640 336"/>
-          <path class="edge" d="M530 474 C578 474 592 526 640 526"/>
-          <g class="edge-label" transform="translate(532 418)">
-            <rect width="104" height="22"/>
-            <text x="10" y="15">/spec/design</text>
-          </g>
-
-          <path class="edge" d="M860 146 C910 146 940 90 990 90"/>
-          <path class="edge" d="M860 146 C910 146 940 206 990 206"/>
-          <path class="edge" d="M860 336 C910 336 940 322 990 322"/>
-          <path class="edge" d="M860 336 C910 336 940 438 990 438"/>
-          <path class="edge" d="M860 526 C910 526 940 554 990 554"/>
-          <path class="edge" d="M860 526 C910 526 940 670 990 670"/>
-          <g class="edge-label" transform="translate(884 306)">
-            <rect width="96" height="22"/>
-            <text x="10" y="15">/plan-create</text>
-          </g>
-
-          <path class="edge" d="M1220 90 C1255 90 1285 90 1320 90"/>
-          <path class="edge" d="M1220 206 C1255 206 1285 206 1320 206"/>
-          <path class="edge" d="M1220 322 C1255 322 1285 322 1320 322"/>
-          <path class="edge" d="M1220 438 C1255 438 1285 438 1320 438"/>
-          <path class="edge" d="M1220 554 C1255 554 1285 554 1320 554"/>
-          <path class="edge" d="M1220 670 C1255 670 1285 670 1320 670"/>
-          <g class="edge-label" transform="translate(1226 341)">
-            <rect width="88" height="22"/>
-            <text x="10" y="15">/code-create</text>
-          </g>
-        </svg>
+    <section aria-labelledby="simple-tree">
+      <div class="section-head">
+        <h2 id="simple-tree">1. PR-sized leaf</h2>
+        <p>No decomposition is needed.</p>
       </div>
-    </section>
-
-    <section>
-      <h2>How to read the tree</h2>
-      <div class="note">
-        <div class="note-card">
-          <strong>Three levels are visible.</strong>
-          <p>Product/system artifacts decompose into feature/component artifacts, which decompose into slice/change artifacts.</p>
+      <div class="flow" aria-label="Simple code-ready workflow">
+        <div class="node artifact-spec">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-slice">Slice</span>
+              <span class="kind">Spec</span>
+            </div>
+            <span class="status approved">Approved</span>
+          </div>
+          <strong>Slice spec</strong>
+          <small>Exact behavior and acceptance intent</small>
         </div>
-        <div class="note-card">
-          <strong>Readiness changes by level.</strong>
-          <p>Product and feature artifacts can be valid while decomposable. Slice artifacts should become code-ready.</p>
+        <span class="arrow" aria-hidden="true"></span>
+        <div class="node artifact-design">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-slice">Slice</span>
+              <span class="kind">Design</span>
+            </div>
+            <span class="status approved">Approved</span>
+          </div>
+          <strong>Slice design / LLD</strong>
+          <small>Local contracts and test obligations</small>
         </div>
-        <div class="note-card">
-          <strong>Tests land at the right place.</strong>
-          <p><code>AT-</code> criteria cover one scenario. <code>JT-</code> journeys chain multiple <code>AT-</code> scenarios into a long story. Design names executable <code>TEST-</code> obligations and oracles; plans assign them to PRs; code writes them.</p>
+        <span class="arrow" aria-hidden="true"></span>
+        <div class="node artifact-plan">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-slice">Slice</span>
+              <span class="kind">Plan</span>
+            </div>
+            <span class="status code-ready">Code-ready</span>
+          </div>
+          <strong>Implementation plan</strong>
+          <small><code>PR-*</code>, Red/Green, touch set, oracles</small>
         </div>
-        <div class="note-card">
-          <strong>Spikes stay lightweight.</strong>
-          <p>Exploratory prototypes use a timeboxed note with evidence and disposal criteria, not production-ready artifacts.</p>
+        <span class="arrow" aria-hidden="true"></span>
+        <div class="node artifact-code">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-slice">Slice</span>
+              <span class="kind">Code + tests</span>
+            </div>
+            <span class="status assessed">Assessed</span>
+          </div>
+          <strong>Code + tests</strong>
+          <small>Production behavior and executable evidence</small>
         </div>
       </div>
     </section>
 
-    <section>
-      <h2>What each level carries</h2>
-      <table class="matrix">
-        <thead>
-          <tr>
-            <th>Scope</th>
-            <th>Spec</th>
-            <th>Design</th>
-            <th>Plan</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="scope">Product/System</td>
-            <td>Mission, stakeholders, boundary, needs, non-goals, capabilities, UI mock preference, diagnostics/error/docs/build/deploy expectations, major NFRs, broad ATs/JTs.</td>
-            <td>HLD: context, major services/modules, drivers, boundaries, data ownership, mock UI when required, logging/error/docs/build/release/deploy strategy, ADRs, risks.</td>
-            <td>Breakdown: milestones, feature/component work, dependencies, child artifacts, mock approval, logging/error/docs/build/deploy tracks, parallel tracks.</td>
-          </tr>
-          <tr>
-            <td class="scope">Feature/Component</td>
-            <td>Parent refs, local behavior, FR/NFR/AT/JT coverage, edge cases, rules, UI mock preference, logging/error/docs/build/deploy constraints, dependencies, non-goals.</td>
-            <td>Responsibilities, contracts, local state/flows, core/shell split, mock UI when required, logging/error/docs/build/deploy impacts, decisions, <code>TEST-</code> obligations.</td>
-            <td>Child slices or PRs, integration order, <code>AT-</code>/<code>JT-</code>/<code>TEST-</code> allocation, mock approval, logging/error/docs/build/deploy allocation, touch-scope risks.</td>
-          </tr>
-          <tr>
-            <td class="scope">Slice/Change</td>
-            <td>Exact requirement delta, refined parent IDs, changed/unchanged behavior, UI mock preference/delta, logging/error/docs/build/deploy delta, code-ready ATs/JTs.</td>
-            <td>LLD: local changes, API/schema/data deltas, failure paths, mock UI when required, logging/error/docs/build/deploy scripts or artifacts, migration/rollback, <code>TEST-</code> obligations.</td>
-            <td>Implementation PRs, Planned Touch Sets, Red/Green steps, <code>AT-</code>/<code>JT-</code>/<code>TEST-</code> allocation, mock approval, logging/error/docs/build/deploy verification, quality gates, worktrees.</td>
-          </tr>
-        </tbody>
-      </table>
+    <section aria-labelledby="decomposed-tree">
+      <div class="section-head">
+        <h2 id="decomposed-tree">2. Decomposable product</h2>
+        <p>Each branch repeats until it reaches a code-ready leaf.</p>
+      </div>
+
+      <div class="flow" aria-label="Product artifact chain">
+        <div class="node artifact-spec">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-product">Product</span>
+              <span class="kind">Spec</span>
+            </div>
+            <span class="status approved">Approved</span>
+          </div>
+          <strong>Product spec</strong>
+          <small>Product AT/JT and system outcomes</small>
+        </div>
+        <span class="arrow" aria-hidden="true"></span>
+        <div class="node artifact-design">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-product">Product</span>
+              <span class="kind">Design</span>
+            </div>
+            <span class="status approved">Approved</span>
+          </div>
+          <strong>Product HLD</strong>
+          <small>System TEST obligations and environments</small>
+        </div>
+        <span class="arrow" aria-hidden="true"></span>
+        <div class="node artifact-plan">
+          <div class="node-meta">
+            <div class="identity-tags">
+              <span class="level level-product">Product</span>
+              <span class="kind">Plan</span>
+            </div>
+            <span class="status approved">Approved</span>
+          </div>
+          <strong>Breakdown plan</strong>
+          <small>Allocates work and ancestor test intent</small>
+        </div>
+      </div>
+
+      <div class="branches">
+        <div class="branch">
+          <div class="branch-label">
+            <code>WORK-FEATURE-ONE</code>
+            <span>Product plan allocation</span>
+            <span class="allocation-arrow">&rarr;</span>
+            <strong>Feature child: sufficiently small leaf</strong>
+          </div>
+          <div class="flow">
+            <div class="node artifact-spec">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Spec</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Feature 1 spec</strong>
+              <small>Feature AT/JT</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-design">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Design</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Feature 1 design</strong>
+              <small>Feature composition TEST obligations</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-plan">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Plan</span>
+                </div>
+                <span class="status code-ready">Code-ready</span>
+              </div>
+              <strong>Implementation plan</strong>
+              <small>Feature PRs and test allocation</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-code">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Code + tests</span>
+                </div>
+                <span class="status assessed">Assessed</span>
+              </div>
+              <strong>Feature code + tests</strong>
+              <small>Feature AT, contract, and integration evidence</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="branch">
+          <div class="branch-label">
+            <code>WORK-FEATURE-TWO</code>
+            <span>Product plan allocation</span>
+            <span class="allocation-arrow">&rarr;</span>
+            <strong>Feature child: decomposes again</strong>
+          </div>
+          <div class="flow">
+            <div class="node artifact-spec">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Spec</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Feature 2 spec</strong>
+              <small>Feature acceptance intent</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-design">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Design</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Feature 2 design</strong>
+              <small>Boundaries and composition tests</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-plan">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-feature">Feature</span>
+                  <span class="kind">Plan</span>
+                </div>
+                <span class="status allocated">Decomposable</span>
+              </div>
+              <strong>Feature breakdown plan</strong>
+              <small>Allocates slices and feature integration</small>
+            </div>
+          </div>
+
+          <div class="nested" aria-label="Feature 2 slice leaves">
+            <div class="branch-label">
+              <code>WORK-SLICE-A</code>
+              <span>Feature plan allocation</span>
+              <span class="allocation-arrow">&rarr;</span>
+              <strong>Slice child A</strong>
+            </div>
+            <div class="flow">
+              <div class="node artifact-spec">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Spec</span>
+                  </div>
+                  <span class="status approved">Approved</span>
+                </div>
+                <strong>Slice A spec</strong>
+                <small>Local behavior and acceptance intent</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-design">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Design</span>
+                  </div>
+                  <span class="status approved">Approved</span>
+                </div>
+                <strong>Slice A design / LLD</strong>
+                <small>Local contracts and boundary obligations</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-plan">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Plan</span>
+                  </div>
+                  <span class="status code-ready">Code-ready</span>
+                </div>
+                <strong>Slice A plan</strong>
+                <small>Assigned ancestor and local tests</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-code">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Code + tests</span>
+                  </div>
+                  <span class="status assessed">Assessed</span>
+                </div>
+                <strong>Slice A code + tests</strong>
+                <small>Unit, contract, and focused integration</small>
+              </div>
+            </div>
+            <div class="branch-label">
+              <code>WORK-SLICE-B</code>
+              <span>Feature plan allocation</span>
+              <span class="allocation-arrow">&rarr;</span>
+              <strong>Slice child B</strong>
+            </div>
+            <div class="flow">
+              <div class="node artifact-spec">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Spec</span>
+                  </div>
+                  <span class="status approved">Approved</span>
+                </div>
+                <strong>Slice B spec</strong>
+                <small>Local behavior and acceptance intent</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-design">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Design</span>
+                  </div>
+                  <span class="status approved">Approved</span>
+                </div>
+                <strong>Slice B design / LLD</strong>
+                <small>Local contracts and boundary obligations</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-plan">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Plan</span>
+                  </div>
+                  <span class="status code-ready">Code-ready</span>
+                </div>
+                <strong>Slice B plan</strong>
+                <small>Assigned ancestor and local tests</small>
+              </div>
+              <span class="arrow" aria-hidden="true"></span>
+              <div class="node artifact-code">
+                <div class="node-meta">
+                  <div class="identity-tags">
+                    <span class="level level-slice">Slice</span>
+                    <span class="kind">Code + tests</span>
+                  </div>
+                  <span class="status not-started">Not started</span>
+                </div>
+                <strong>Slice B code + tests</strong>
+                <small>Planned executable evidence</small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="branch integration-branch">
+          <div class="branch-label">
+            <code>WORK-SYSTEM-INTEGRATION</code>
+            <span>Product plan allocation</span>
+            <span class="allocation-arrow">&rarr;</span>
+            <strong>Integration slice child</strong>
+          </div>
+          <div class="flow">
+            <div class="node artifact-spec">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-slice">Slice</span>
+                  <span class="kind">Spec</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Integration slice spec</strong>
+              <small>References product AT/JT and cross-feature obligations</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-design">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-slice">Slice</span>
+                  <span class="kind">Design</span>
+                </div>
+                <span class="status approved">Approved</span>
+              </div>
+              <strong>Integration slice LLD</strong>
+              <small>Environment, boundaries, fixtures, and test obligations</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-plan">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-slice">Slice</span>
+                  <span class="kind">Plan</span>
+                </div>
+                <span class="status code-ready">Code-ready</span>
+              </div>
+              <strong>Integration implementation plan</strong>
+              <small>PR ownership, environments, oracles, and traceability</small>
+            </div>
+            <span class="arrow" aria-hidden="true"></span>
+            <div class="node artifact-code">
+              <div class="node-meta">
+                <div class="identity-tags">
+                  <span class="level level-slice">Slice</span>
+                  <span class="kind">Test code</span>
+                </div>
+                <span class="status not-started">Not started</span>
+              </div>
+              <strong>System integration tests</strong>
+              <small>Executes product journeys, E2E, smoke, and system NFRs</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="footnote">Integration is incremental: slices prove boundaries, features
+      prove local composition, and explicit integration slices prove cross-feature
+      behavior. Traceability maps ownership; execution results prove outcomes.</p>
     </section>
   </main>
 </body>
