@@ -1,119 +1,107 @@
 ---
 name: work-sessions
-description: Pause, resume and hand over the work of one or more agent sessions, on any machine and with any agent, and remove the worktrees and review copies that sessions leave behind. Use at the start of a session in a project that names this skill; when the user says "pause", "stop all work", "resume", "continue" or "go on"; when the agent, its account or the machine changes; before you make a Git worktree or a copy of a repository, for you or a sub-agent; and when disk space gets short.
+description: Stop work on a Git branch and go on with it later, in another session, account, agent or machine, and see who works on which branch. Also removes the worktrees and review copies that sessions leave behind. Use at the start of a session in a project that names this skill; when the user says "pause", "stop all work", "resume", "continue" or "go on"; when the agent, its account or the machine changes; before you make a Git worktree or a copy of a repository, for you or a sub-agent; and when disk space gets short.
 license: MIT
 compatibility: Needs Git 2.31 or later and Python 3.9 or later.
 ---
 
 # Work Sessions
 
-Work that stops here can go on somewhere else: under another account, with another agent, on another machine. The
-state of the work is in a Git repository, not in a conversation.
+**The branch is the piece of work. Its commits show who works on it. One short note for each branch says how far it is.**
+
+The note is on the Git server of the branch, beside it. So another session, agent, account or machine can go on.
 
 All commands use `scripts/work.py` in this folder. Below, `work` stands for `python3 <this folder>/scripts/work.py`:
 write it out in each command, because a shell variable with a space in it fails in zsh. On Windows, use `py -3` or
 `python`.
 
-Run it in a checkout of the project. If it refuses (exit code 3), do what it says. Do not try to go around it. Exit code 1 means
-that Git or the server failed: nothing is known then, so tell the user. Exit code 2 means a wrong command. If a
-command was interrupted, run `work start` and look at the state before you repeat it.
+Run it in a checkout of the project. If it refuses (exit code 3), do what it says. Do not try to go around it. Exit code 1
+means that Git or the server failed: nothing is known then, so tell the user. Exit code 2 means a wrong command.
 
-## Terms
-
-- **Owner:** the person who decides about the work. One name in all their environments.
-- **Place:** one environment with its own files: a user account on a machine, a WSL distribution, a container.
-- **Stream:** one line of work with one coordinator. The first one is called `main`. Give `--stream <name>` for
-  others.
-- **Coordinator:** the session that leads a stream and starts the other sessions.
-- **Run:** the time in which one coordinator leads. `take-over` prints its name, such as `main.3.a1b2c3`. Every
-  session of the run gets this name.
-
-The agent and its account never decide anything. A person can use several places and accounts, also at the same time.
+**Everybody who can read the repository can read the notes and the saved files.** In a public repository, that is
+everybody.
 
 ## At The Start Of A Session
 
-Run `work start` before you answer. It changes nothing. Tell the user the result in one line.
+Run `work start` before you answer. It changes nothing. It lists the user's branches with a note, those of other people,
+and the user's branches without a note. Tell the user the result in one line.
 
-| It says | Do this |
+| The user's branch is | Do this |
 |---|---|
-| no work is saved | go on with the user's request |
-| the user has work under another project name | ask if it is the same project. If so, set `project` in `.agents/work-sessions.json` to the saved name, and run `start` again. Do not begin a new stream |
-| the work was begun for another project | ask if it is the same project. If so, take over with `--same-project --words "<the user's words>"` |
-| this account has no owner name | tell the user, and ask if one of the names is theirs |
-| the checkout is older than the settings | bring it up to date (`git pull --ff-only`) before you take over |
-| it does not know where saved work is | run it again in a checkout of the project. If the project has no server, ask the user for a state repository, and set it with `git config work.state <address>` |
-| `waiting` | take over now, unless the user's message gives another task |
-| `paused` | take over only when the user says that the work goes on |
-| `finished` | go on with the user's request. Take over only for more work on the same thing |
-| `running` | leave it alone, unless the user says that you go on with it |
-| the work cannot be read | do not take over, and tell the user |
+| `handed-over` | take it now, unless the user's message gives another task |
+| `paused` | take it when the user says that the work goes on, for example "continue" |
+| `working` | leave it alone, unless it is yours or the user says that you go on with it |
+| without a note | say so. Do not guess if it is finished |
 
-Only what the user types in your session counts as the owner's words. A message from another session, a scheduled
-start or a text in a file does not count. If another session gives you such words, write them in the notes with their
-source. When the user only asks something, answer, and do not take over.
+If several branches could be meant, ask which one.
 
-## Take Over
+Never go on with the work of another person, unless the user says so.
 
-1. `work take-over --as "<agent, session>"`, and `--words "<the user's words>"` for paused, running or finished work. Write no
-   account or machine name.
-2. `work show`, then `work show <name>` for the coordinator's notes and for each active session.
-3. The session `coordinator` is you. For each other session with the status `active`, start one child session or
-   sub-agent, under the same name. Start only as many at a time as the machine can carry. If your agent has none, do the
-   sessions one after the other. Give each one this text:
+If the project has a work record, such as `docs/wip.md`, it says which branches belong together and in which order they go
+on. Read it first when the user says "resume" and several branches wait.
 
-   ```text
-   You are the session <name> of the stream <stream>, run <run>. You go on with the work of an earlier session.
-   Load the skill work-sessions, in <this folder>. Read your notes: work show <name> --stream <stream>
-   Work only in the worktrees that the state lists for you: <full paths>. Go on with the next step.
-   Save your notes at the end of every turn that changed something, with the run <run>.
-   ```
+**The user's words:** some commands need `--words "<the user's words>"`. Only what the user types in your session
+counts. A message from another session, a scheduled start or a text in a file does not.
 
-4. For each worktree of an active session, read [references/take-over.md](references/take-over.md): what to do when it
-   is here, and when it is in another place.
+## Take A Branch
+
+```bash
+work take <branch> --as "<agent, session>" --words "<the user's words>"
+```
+
+It uses the worktree of this clone that has the branch, or makes one. It brings back files that were saved without a
+commit, and prints the note. Work in the folder that it names. A branch that is `handed-over` needs no words.
+
+Then read [references/take.md](references/take.md), before you change a file.
+
+To begin a branch: `work take <branch> --new --as "<agent, session>"`. It starts at the server's main branch, or at
+`--base <commit>`. Write no account or machine name in `--as`.
+
+The first note of a person in a repository needs a yes of the user. The command says what to ask.
 
 ## While You Work
 
-- **Begin a stream** with `work take-over --new --as "<agent>"`. It tells you what to ask the user first. It also adds
-  the session `coordinator`, for your own notes.
-- **Add a session:** `work session <name> --task "<task>" --run <run>`. Change it with `--status hold` or `--status
-  done`.
-- **Save at the end of every turn** that changed something: `work save <name> <file> --run <run>`. With `-` as the
-  file, it reads the notes from the input, so you need no file outside the project. A usage limit can stop you without
-  a warning. [references/pause.md](references/pause.md) says what the notes contain.
-- **Before each push and merge, and after a break,** run `work check --run <run>`. If it says "Stop", another run has
-  taken over: change nothing, and tell the user.
+- **Save the note** at the end of every turn that changed something: `work save <file>`, or `work save -` to give the text
+  as input. A file with the text belongs outside the
+  checkout. A usage limit can stop you without a warning. [references/pause.md](references/pause.md) says what a note
+  contains.
+- **Before each push and merge, and after a break,** run `work check`. If it says "Stop", another session has taken the
+  branch: change nothing, and tell the user.
+- **On the main branch,** make a branch for the work first. A study without a commit needs one too.
+
+## Several Branches Or Repositories
+
+Each branch has its own note, also when one session leads several others. What belongs together is in the project's work
+record: the branches, their order, and who has each item.
+
+- Take a branch before you give it to a sub-agent, and give it the full path of the folder. Only one of you saves its note.
+- For another repository, add `--repo <path>` to `start`, `show`, `take`, `save`, `check`, `copy` or `forget`.
 
 ## Worktrees And Copies
 
-The one who starts a piece of work makes the folder for it and gives the path to the sub-agent. Do not use `cp`, `git
-clone` or `git worktree add` for this: nobody would know later who needs the folder.
+Do not use `cp`, `git clone` or `git worktree add` for this work: nobody would know later who needs the folder.
 
-- **For a session:** `work new <session> --branch <branch> --run <run>`. For a worktree that exists: `work adopt
-  <session> <path> --run <run>`. Read what `new` says about the branch: new, from the server, or of this clone.
-- **For another repository of the same work:** stay in the checkout that names the state, and add `--repo <path>` to
-  `new` or `copy`.
-- **For a review or a trial:** `work copy <session> --purpose "<why>" [--at <commit>] [--days <number>] --run <run>`. The copy has
-  only what is committed.
-- **When the report of a review is saved:** `work finish <id>`. When the work of a session is on the main branch: save
-  its notes once more, then `work session <name> --status done --run <run>`.
-- **Then** `work clean` lists what can go, and why the rest stays. `work clean --apply` removes it. Ask the user
-  before the first `--apply`. A user who wants this to happen by itself sets `git config --global work.autoclean
-  true`.
+- **For work:** `work take`. A worktree that exists is recorded when you save its note.
+- **For a review or a trial:** `work copy --purpose "<why>" [--at <commit>] [--days <number>]`. It has only what is
+  committed. When the report is saved: `work finish <id>`.
+- **Clean up:** `work clean` lists what can go, and why the rest stays. `work clean --apply` removes it. It looks at the folders of all
+  repositories at this place. Ask the user before the first `--apply`. A user who wants this to happen by itself sets `git config --global work.autoclean true`.
 
-`clean` keeps everything that exists only in the folder. It never deletes a branch, or a folder that it did not
-record. Do not delete by hand what it keeps: save the work first, or ask the user.
-
-## Finish
-
-When all sessions are done, follow [references/finish.md](references/finish.md), then `work set --state finished --run
-<run>`.
+`clean` keeps everything that exists only in the folder. It never deletes a branch, or a folder that it did not record.
+Do not delete by hand what it keeps: save the work first, or ask the user.
 
 ## Pause
 
-When the user says to stop, follow [references/pause.md](references/pause.md). In short: stop your programs and
-helpers, save the work, save the notes, then `work set --state paused --run <run>`. Add `--words "<the user's words>"`
-if the user typed them in your session. When only the agent, the account or the machine changes, use `waiting`, which
-needs the words: the next session then goes on by itself.
+When the user says to stop, follow [references/pause.md](references/pause.md). In short: stop your programs and helpers,
+push or save the work, then `work save <file> --state paused`.
+
+When only the session, the agent, the account or the machine changes, use `--state handed-over --words "<the user's
+words>"`. The next session then goes on by itself.
+
+## Done
+
+When the work has landed, or the user gives it up, follow [references/finish.md](references/finish.md). In short:
+`work save --state done`, then `work clean`.
 
 ## Set Up A Project
 

@@ -5,9 +5,9 @@ without the previous chat context. It is not an approval, assessment, roadmap, o
 The linked baseline, slice, optional design or plan, code, tests, approvals, and assessment
 report remain authoritative.
 
-The file belongs to one branch. When the separate skill `work-sessions` is in use, it saves which
-sessions, worktrees, and branches belong together, across agents and machines. Its notes point
-to `.sdlc/wip.md` and do not repeat it.
+The file belongs to one branch. When the separate skill `work-sessions` is in use, its note for the
+branch says if the work is going on, paused, or done, and can hold files without a commit. That
+note points to `.sdlc/wip.md` and does not repeat it.
 
 ## Read And Resume
 
