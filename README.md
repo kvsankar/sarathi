@@ -114,6 +114,29 @@ npx --yes sarathi-sdlc install \
 npx --yes sarathi-sdlc install --tools codex,claude-code
 ```
 
+## A Separate Skill: Work Sessions
+
+[`work-sessions`](skills/work-sessions/SKILL.md) lets work that several agent sessions do
+together stop and go on: under another account, with another agent, or on another machine. It
+also removes the worktrees and copies that sessions leave behind, after it has proven that
+nothing is lost. It works without Sarathi's delivery process, in any Git project.
+
+It needs Git 2.31 or later and Python 3.9 or later. The npm installer does not include it.
+Install it once for each user account, with GitHub CLI 2.91 or later. The version is a full
+commit, or a release tag after v0.14.0:
+
+```sh
+gh skill install kvsankar/sarathi work-sessions --pin <version> --scope user --agent claude-code
+gh skill install kvsankar/sarathi work-sessions --pin <version> --scope user --agent universal
+```
+
+`universal` is for Codex, GitHub Copilot, and Antigravity. To update, repeat the command with
+the new version and `--force`. Without GitHub CLI, copy the folder `skills/work-sessions` to
+`~/.claude/skills/` or `~/.agents/skills/`. A project only
+[names the skill](skills/work-sessions/references/project.md) in its `AGENTS.md`; it does not
+contain a copy. The state of the work stays in the project's own Git server, or in a private
+repository that the user chooses.
+
 ## Optional: Keep The Installer Command
 
 Install `sarathi-sdlc` permanently when you want its installer, checker, status, version, and
@@ -226,7 +249,7 @@ also refresh Windows targets when `powershell.exe` is available. Use `-NoCrossIn
 Installed skill bundles are self-contained: the installer assembles each `sarathi` skill copy
 from canonical `docs/`, `prompts/`, and compiled TypeScript checker sources, plus `SKILL.md` and agent
 config. Prompt commands or explicit command skills are also installed separately where host
-tools can expose them directly. Only the top-level `sarathi` skill permits implicit
+tools can expose them directly. Of these skills, only `sarathi` permits implicit
 invocation, and only for Sarathi or managed delivery-workflow intent—not an ordinary
 code-generation request. Every `sarathi-*` command skill must be named explicitly.
 
@@ -368,11 +391,13 @@ correct meaning, stakeholder consent, or production readiness.
 ```text
 docs/      user-facing documentation and review notes
 prompts/   source command prompt definitions
-skills/    skill-specific definitions and metadata
+skills/    the Sarathi skill, and the independent skill work-sessions
 src/       TypeScript CLI, checkers, status renderer, updater, and package assembly
 scripts/   installers for Windows, macOS, Linux, and WSL
 tests-node/ Node unit, contract, package, and installer tests
 tests/     browser layout tests
+specs/     specification of work-sessions
+tests-python/ tests of work-sessions
 ```
 
 Do not treat `.github/prompts` as source in this repository. It is only an install target

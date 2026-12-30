@@ -55,7 +55,9 @@ generated behavior instead of the surrounding prose.
 
 ## Command Skill Exposure
 
-- Keep `sarathi` as the only skill eligible for implicit invocation.
+- Keep `sarathi` as the only delivery skill eligible for implicit invocation. The independent
+  skill `work-sessions` may also start by itself, because saved work must be found before the
+  user names a skill. It never starts Sarathi's delivery process.
 - Limit implicit `sarathi` selection to Sarathi or managed delivery-workflow intent; an
   ordinary code-generation request is not enough.
 - Name standalone command skills `sarathi-<stage>-<action>` and require explicit invocation

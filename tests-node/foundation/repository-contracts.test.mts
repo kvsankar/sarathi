@@ -74,6 +74,27 @@ test("skill and prompt metadata are valid", async () => {
   assert.match(openai, /^\s*allow_implicit_invocation:\s*true\s*$/mu);
 });
 
+test("work-sessions is a complete skill of its own", async () => {
+  const folder = "skills/work-sessions";
+  const skill = await text(`${folder}/SKILL.md`);
+  const frontmatter = /^---\n(?<body>[\s\S]*?)\n---/u.exec(skill)?.groups?.body;
+  assert.ok(frontmatter);
+  assert.match(frontmatter, /^name: work-sessions$/mu);
+  assert.match(frontmatter, /^license: MIT$/mu);
+  const description = /^description: (?<value>.+)$/mu.exec(frontmatter)?.groups
+    ?.value;
+  assert.ok(description && description.length <= 1_024);
+  assert.ok(skill.split(/\r?\n/u).length - 1 <= 150);
+  assert.ok(Buffer.byteLength(skill) <= 9_000);
+
+  const references = await readdir(resolve(root, folder, "references"));
+  const linked = [...skill.matchAll(/\]\(references\/(?<name>[^)]+)\)/gu)].map(
+    (match) => match.groups?.name ?? "",
+  );
+  assert.deepEqual([...new Set(linked)].sort(), references.sort());
+  await stat(resolve(root, folder, "scripts/work.py"));
+});
+
 test("documented local Markdown references resolve", async () => {
   const sources = ["AGENTS.md", "README.md", "skills/sarathi/SKILL.md"];
   for (const directory of ["docs", "prompts"]) {

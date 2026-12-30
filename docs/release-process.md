@@ -1,13 +1,17 @@
 # Release Process
 
 Sarathi releases publish one coherent npm package containing the CLI, prompts, skill,
-compiled checkers, status renderer, installers, and documentation.
+compiled checkers, status renderer, installers, and documentation. The tag is also the version
+from which `gh skill install` takes the independent skill `work-sessions`, which is not in the
+npm package.
 
 ## Versioning
 
 - Use `vMAJOR.MINOR.PATCH` Git tags, for example `v0.10.0`.
 - Keep the version aligned in `package.json`, `package-lock.json`,
   `skills/sarathi/manifest.json`, and `CHANGELOG.md`.
+- `VERSION` in `skills/work-sessions/scripts/work.py` is the version of that program. Raise it
+  when the program changes; projects compare it with the oldest version that they accept.
 - Before `1.0.0`, use patch releases for compatible fixes and minor releases for meaningful
   new behavior or incompatible tuning changes. Publish `1.0.0` only after an explicit
   stability decision. After `1.0.0`, incompatible command, document, checker, or install
@@ -39,6 +43,7 @@ compiled checkers, status renderer, installers, and documentation.
    ```sh
    npm ci
    npm run check
+   python3 tests-python/test_work_sessions.py
    ```
 
 4. Build and inspect the exact package.
