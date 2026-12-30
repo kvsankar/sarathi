@@ -34,6 +34,9 @@ jobs:
       - name: Run Node and document checks
         run: npm run check:fast
 
+      - name: Test the skill work-sessions
+        run: python3 tests-python/test_work_sessions.py
+
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 

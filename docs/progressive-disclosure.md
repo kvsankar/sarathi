@@ -18,9 +18,9 @@ This keeps broad process policy from crowding out command-specific judgment.
 - non-negotiable operating constraints that affect every command;
 - what to do when a required checker is unavailable.
 
-Only the top-level `sarathi` skill is implicitly discoverable. Standalone command skills use
-the `sarathi-<stage>-<action>` namespace and explicit-only agent metadata; their instructions
-remain agent-neutral.
+Of the delivery skills, only the top-level `sarathi` skill is implicitly discoverable.
+Standalone command skills use the `sarathi-<stage>-<action>` namespace and explicit-only agent
+metadata; their instructions remain agent-neutral.
 
 Do not copy full command procedures, long cross-cutting concern lists, checker schemas, or
 review rubrics into `SKILL.md` when a referenced prompt or doc can carry them.

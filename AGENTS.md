@@ -6,7 +6,9 @@ Guidance for coding agents maintaining this repository.
 
 - `docs/`: shared process policy and user-facing guides.
 - `prompts/`: canonical `<stage>-<action>` command prompts.
-- `skills/`: skill-specific definitions and metadata.
+- `skills/sarathi/`: skill-specific definitions and metadata.
+- `skills/work-sessions/`: an independent skill, complete in its folder. Its requirements are in
+  `specs/work-sessions.md` and its tests in `tests-python/`.
 - `src/`: TypeScript CLI, repeatable checks, status renderer, updater, and package assembly.
 - `scripts/`: Windows, macOS, Linux, and WSL installers.
 - `tests-node/`: checker, bundle, renderer, instruction-budget, and installer regressions.
@@ -53,8 +55,11 @@ when needed. Put rules that a program can check in the TypeScript checker source
 - Use `apply_patch` for manual edits. Preserve unrelated user changes in a dirty worktree.
 - Keep `skills/sarathi` limited to skill-specific files. Installers assemble canonical docs,
   prompts, and compiled checkers into installed bundles.
-- Only `sarathi` may start without being named. Generated command skills must be named
-  explicitly, work across agent hosts, and use `sarathi-<stage>-<action>`.
+- Of the delivery skills, only `sarathi` may start without being named. Generated command
+  skills must be named explicitly, work across agent hosts, and use
+  `sarathi-<stage>-<action>`.
+- Keep `work-sessions` usable without Sarathi and for every developer, system, and agent. Give
+  it no names of people, companies, machines, or projects. Change its specification first.
 - Update `CHANGELOG.md` for user-visible process, checker, installer, or skill changes.
 - Keep repeatable output free of timestamps, randomness, network assets, and
   environment-dependent content unless its schema requires them.
@@ -70,6 +75,8 @@ Run before publishing:
 npm ci
 npm run check
 ```
+
+Run `python3 tests-python/test_work_sessions.py` when changing `skills/work-sessions`.
 
 Run `npm run test:layout` when changing the workflow-status renderer, browser tests, or
 JavaScript dependencies. The Node suite owns portable skill metadata validation.
