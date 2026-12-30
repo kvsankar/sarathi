@@ -28,19 +28,19 @@ class Case(unittest.TestCase):
         self.base = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "WORK_"))}
         self.git(self.root, "init", "-q", "--bare", "-b", "main", "team/app.git")
         self.git(self.root, "init", "-q", "--bare", "-b", "main", "team/plans.git")
-        seed = self.clone("seed", self.person("seed", None))
+        seed = self.clone("seed", self.person("seed", "seed"))
         (seed / ".gitignore").write_text("node_modules/\nnotes/\ndata/\n", encoding="utf-8")
         (seed / "a.txt").write_text("one\n", encoding="utf-8")
         self.git(seed, "add", ".")
         self.git(seed, "commit", "-qm", "first")
         self.git(seed, "push", "-q", "origin", "main")
 
-    def person(self, place, owner, **settings):
+    def person(self, place, who, **settings):
         """An environment: its own home, Git settings and place."""
         home = self.root / "homes" / place
         home.mkdir(parents=True, exist_ok=True)
-        lines = ["[user]\nname = Secret Name\nemail = secret@example.org\n[protocol \"file\"]\nallow = always\n[work]\n"]
-        lines += [f"owner = {owner}\n"] if owner else []
+        lines = [f"[user]\nname = {who.title()}\nemail = {who}@example.org\n"] if who else []
+        lines += ['[protocol "file"]\nallow = always\n[work]\n']
         lines += [f"{k} = {json.dumps(str(v))}\n" for k, v in settings.items()]
         (home / "gitconfig").write_text("".join(lines), encoding="utf-8")
         return {**self.base, "GIT_CONFIG_GLOBAL": str(home / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
@@ -75,12 +75,6 @@ class Case(unittest.TestCase):
                     os.chdir(before)
         return code, text.getvalue()
 
-    def begin(self, env, where, *more):
-        return self.run_of(self.work(env, where, "take-over", "--as", "agent", "--new", "--confirm-visible", *more))
-
-    def run_of(self, text):
-        return re.search(r"[a-z0-9-]+\.\d+\.[0-9a-f]+", text)[0]
-
     def server(self, *args, of="app"):
         return self.git(self.root / f"team/{of}.git", *args)
 
@@ -97,413 +91,52 @@ class Case(unittest.TestCase):
         return json.loads((Path(env["WORK_SESSIONS_HOME"]) / "folders.json").read_text(encoding="utf-8"))
 
 
-class Identity(Case):
-    def test_without_an_owner_saved_work_is_named_and_nothing_can_be_written(self):  # [WS-1, WS-2]
-        ann = self.person("mac", "ann")
-        one = self.clone("mac", ann)
-        nobody = self.person("new", None)
-        two = self.clone("new", nobody)
-        self.assertIn("No work is saved", self.work(nobody, two, "start"))
-        self.begin(ann, one)
-        text = self.work(nobody, two, "start")
-        self.assertRegex(text, r"no owner name")
-        self.assertIn("ann", text)
-        self.assertNotIn("No work is saved", text)
-        self.assertIn("work.owner", self.work(nobody, two, "take-over", "--as", "x", "--words", "go", code=3))
-
-    def test_every_account_of_the_owner_sees_the_same_state(self):  # [WS-1, WS-4]
-        mac, wsl = self.person("mac", "ann"), self.person("wsl", "Ann")
-        one, two = self.clone("mac", mac), self.clone("wsl", wsl)
-        run = self.begin(mac, one)
-        self.work(mac, one, "set", "--run", run, "--state", "waiting", "--words", "I change the agent")
-        self.assertIn("main.2.", self.work(wsl, two, "take-over", "--as", "another agent, another account"))
-        self.assertIn("another agent", self.work(mac, one, "start"))
-
-    def test_places_differ_and_a_label_can_change(self):  # [WS-3]
-        mac, wsl = self.person("mac", "ann"), self.person("wsl", "ann")
-        one, two = self.clone("mac", mac), self.clone("wsl", wsl)
-        first, second = self.work(mac, one, "place"), self.work(wsl, two, "place")
-        self.assertNotEqual(first, second)
-        self.assertEqual(first, self.work(mac, one, "place"))
-        self.assertIn("laptop", self.work(mac, one, "place", "--name", "laptop"))
-
-    def test_the_state_holds_nothing_private_that_the_program_adds(self):  # [WS-5]
-        mac = self.person("mac", "ann")
-        one = self.clone("mac", mac)
-        run = self.begin(mac, one)
-        self.work(mac, one, "session", "a", "--task", "t", "--run", run)
-        self.work(mac, one, "new", "a", "--branch", "work/x", "--run", run)
-        ref = "refs/work/ann/app/main"
-        everything = self.git(self.root / "team/app.git", "log", "-p", "--format=fuller", ref)
-        for private in ("Secret Name", "secret@", str(self.root), os.uname().nodename if hasattr(os, "uname") else "no-such-host"):
-            self.assertNotIn(private, everything)
-
-
-class State(Case):
+class WithClones(Case):
     def setUp(self):
         super().setUp()
         self.mac = self.person("mac", "ann")
         self.one = self.clone("mac", self.mac)
+        self.made = {}
 
-    def test_the_first_state_needs_a_confirmation(self):  # [WS-12]
-        self.assertIn("--new", self.work(self.mac, self.one, "take-over", "--as", "x", code=3))
-        self.assertIn("can read", self.work(self.mac, self.one, "take-over", "--as", "x", "--new", code=3))
-        self.assertEqual("", self.git(self.one, "ls-remote", "origin", "refs/work/*"))
-        self.begin(self.mac, self.one)
-
-    def test_only_the_owners_words_end_a_pause_or_take_running_work(self):  # [WS-16]
-        run = self.begin(self.mac, self.one)
-        self.assertIn("owner", self.work(self.mac, self.one, "take-over", "--as", "y", code=3))
-        self.work(self.mac, self.one, "session", "a", "--task", "t", "--run", run)
-        self.work(self.mac, self.one, "set", "--run", run, "--state", "paused", "--words", "stop")
-        self.assertIn("paused", self.work(self.mac, self.one, "check", "--run", run, code=3))
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/p", "--run", run, code=3)
-        self.work(self.mac, self.one, "save", "a", self.note(), "--run", run)
-        self.work(self.mac, self.one, "take-over", "--as", "y", code=3)
-        self.work(self.mac, self.one, "set", "--run", run, "--state", "running", code=3)
-        self.work(self.mac, self.one, "set", "--run", run, "--state", "waiting", code=3)
-        run = self.run_of(self.work(self.mac, self.one, "take-over", "--as", "y", "--words", "continue please"))
-        self.assertIn("continue please", self.work(self.mac, self.one, "start"))
-        self.work(self.mac, self.one, "check", "--run", run)
-        self.work(self.mac, self.one, "set", "--run", run, "--state", "waiting", code=3)
-
-    def test_an_older_run_cannot_write(self):  # [WS-14]
-        run = self.begin(self.mac, self.one)
-        self.work(self.mac, self.one, "session", "a", "--task", "t", "--run", run)
-        self.work(self.mac, self.one, "take-over", "--as", "y", "--words", "go on here")
-        before = self.git(self.one, "ls-remote", "origin", "refs/work/*")
-        self.assertIn("Stop", self.work(self.mac, self.one, "save", "a", self.note(), "--run", run, code=3))
-        self.work(self.mac, self.one, "session", "a", "--status", "done", "--run", run, code=3)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/z", "--run", run, code=3)
-        self.assertEqual(before, self.git(self.one, "ls-remote", "origin", "refs/work/*"))
-        self.assertFalse((self.one.parent / "app-z").exists())
-
-    def test_a_stream_that_began_again_refuses_the_first_run(self):  # [WS-14]
-        old = self.begin(self.mac, self.one)
-        self.server("update-ref", "-d", "refs/work/ann/app/main")
-        new = self.begin(self.mac, self.one)
-        self.work(self.mac, self.one, "check", "--run", old, code=3)
-        self.work(self.mac, self.one, "check", "--run", new)
-
-    def slow_git(self):
-        """A git that waits before each push, so that two programs always meet."""
-        folder = self.root / "slow"
-        folder.mkdir()
-        real = shutil.which("git")
-        (folder / "git").write_text(f'#!/bin/sh\ncase " $* " in *" push "*) sleep 1;; esac\nexec "{real}" "$@"\n', encoding="utf-8")
-        (folder / "git").chmod(0o755)
-        return {**self.mac, "PATH": f"{folder}{os.pathsep}{self.mac['PATH']}"}
-
-    @unittest.skipIf(os.name == "nt", "needs a shell script")
-    def test_one_of_two_take_overs_wins_and_all_saves_arrive(self):  # [WS-13, WS-15]
-        run = self.begin(self.mac, self.one)
-        names = [f"s{i}" for i in range(4)]
-        for name in names:
-            self.work(self.mac, self.one, "session", name, "--task", "t", "--run", run)
-        self.work(self.mac, self.one, "set", "--run", run, "--state", "waiting", "--words", "change")
-        slow = self.slow_git()
-
-        def together(*calls):
-            running = [subprocess.Popen([sys.executable, "-I", str(PROGRAM), *map(str, call)], cwd=self.one, env=slow,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for call in calls]
-            texts = [one.communicate()[0] for one in running]
-            return sorted(one.returncode for one in running), "".join(texts)
-
-        codes, text = together(*[("take-over", "--as", f"x{i}") for i in range(3)])
-        self.assertEqual([0, 3, 3], codes)
-        run = self.run_of(text)
-        codes, text = together(*[("save", n, self.note(), "--run", run) for n in names])
-        self.assertEqual([0] * 4, codes, text)
-        for name in names:
-            self.assertIn("State", self.work(self.mac, self.one, "show", name))
-
-    @unittest.skipIf(os.name == "nt", "needs a shell script")
-    def test_a_lost_answer_of_a_push_is_no_failure(self):
-        run = self.begin(self.mac, self.one)
-        folder = self.root / "lossy"
-        folder.mkdir()
-        real = shutil.which("git")
-        (folder / "git").write_text(f'#!/bin/sh\n"{real}" "$@" || exit $?\ncase " $* " in *" push "*) exit 1;; esac\n', encoding="utf-8")
-        (folder / "git").chmod(0o755)
-        lossy = {**self.mac, "PATH": f"{folder}{os.pathsep}{self.mac['PATH']}"}
-        self.work(lossy, self.one, "session", "a", "--task", "t", "--run", run)
-
-    def test_streams_and_owners_are_separate(self):  # [WS-17]
-        run = self.begin(self.mac, self.one)
-        docs = self.begin(self.mac, self.one, "--stream", "docs")
-        self.assertTrue(docs.startswith("docs.1."))
-        self.work(self.mac, self.one, "set", "--run", docs, "--state", "paused", "--words", "stop")
-        self.work(self.mac, self.one, "check", "--run", run)
-        self.work(self.mac, self.one, "check", "--run", docs, code=3)
-        text = self.work(self.mac, self.one, "start")
-        self.assertRegex(text, r"main: running")
-        self.assertRegex(text, r"docs: paused")
-        bob = self.person("bob", "bob")
-        two = self.clone("bob", bob)
-        before = self.git(self.one, "ls-remote", "origin", "refs/work/ann/*")
-        self.assertRegex(self.work(bob, two, "start"), r"No work of bob.*\n.*ann")
-        self.work(bob, two, "take-over", "--as", "x", "--words", "continue", code=3)
-        self.begin(bob, two)
-        self.assertEqual(before, self.git(self.one, "ls-remote", "origin", "refs/work/ann/*"))
-
-    def test_two_projects_in_one_state_repository_are_separate(self):  # [WS-17]
-        self.git(self.root, "init", "-q", "--bare", "mine.git")
-        env = self.person("both", "ann", state=self.root / "mine.git")
-        app, plans = self.clone("both", env), self.clone("both", env, of="plans")
-        run = self.begin(env, app)
-        self.work(env, app, "set", "--run", run, "--state", "waiting", "--words", "change")
-        self.assertNotIn("Take over now", self.work(env, plans, "start"))
-        self.work(env, plans, "take-over", "--as", "x", code=3)
-        self.begin(env, plans)
-
-    def test_the_state_repository_can_be_set(self):  # [WS-11]
-        (self.one / ".agents").mkdir()
-        (self.one / ".agents/work-sessions.json").write_text('{"state_repository": "plans"}', encoding="utf-8")
-        self.begin(self.mac, self.one)
-        self.assertEqual("", self.git(self.one, "ls-remote", "origin", "refs/work/*"))
-        self.assertIn("refs/work/ann/plans/main", self.server("for-each-ref", of="plans"))
-        self.git(self.root, "init", "-q", "--bare", "mine.git")
-        fork = self.person("fork", "cat", state=self.root / "mine.git")
-        two = self.clone("fork", fork)
-        self.begin(fork, two)
-        self.assertIn("refs/work/cat/app/main", self.git(self.root / "mine.git", "for-each-ref"))
-
-    def test_a_newer_state_or_a_too_old_program_is_refused(self):  # [WS-18]
-        run = self.begin(self.mac, self.one)
-        (self.one / ".agents").mkdir()
-        (self.one / ".agents/work-sessions.json").write_text('{"least_version": "99.0"}', encoding="utf-8")
-        self.assertIn("99.0", self.work(self.mac, self.one, "start", code=3))
-        (self.one / ".agents/work-sessions.json").unlink()
-        for text, answer, code in ((b'{"format": "work-sessions/2"}', "newer", 3), (b"not a state", "damaged", 1)):
-            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.one, input=text, env=self.mac,
-                                  capture_output=True, check=True).stdout.decode().strip()
-            tree = subprocess.run(["git", "mktree"], cwd=self.one, input=f"100644 blob {blob}\tstate.json\n".encode(), env=self.mac,
-                                  capture_output=True, check=True).stdout.decode().strip()
-            commit = self.git(self.one, "commit-tree", tree, "-m", "x", env=self.mac)
-            self.git(self.one, "push", "-q", "-f", "origin", f"{commit}:refs/work/ann/app/main", env=self.mac)
-            self.assertIn(answer, self.work(self.mac, self.one, "check", "--run", run, code=code))
-            self.assertIn(answer, self.work(self.mac, self.one, "start", code=code))
-
-    def test_an_unreadable_state_is_not_reported_as_empty(self):  # [WS-19, WS-51]
-        self.git(self.one, "remote", "set-url", "origin", str(self.root / "gone.git"), env=self.mac)
-        text = self.work(self.mac, self.one, "start", code=1)
-        self.assertIn("cannot be read", text)
-        self.assertNotIn("No work", text)
-
-    def test_outside_a_repository_known_states_are_listed(self):
-        self.begin(self.mac, self.one)
-        self.assertIn("main: running", self.work(self.mac, self.root, "start"))
-        self.git(self.root, "init", "-q", "--bare", "other.git")
-        known = Path(self.mac["WORK_SESSIONS_HOME"]) / "known.json"
-        known.write_text(json.dumps([str(self.root / "gone.git"), *json.loads(known.read_text(encoding="utf-8"))]), encoding="utf-8")
-        text = self.work(self.mac, self.root, "start", code=1)
-        self.assertIn("cannot be read", text)
-        self.assertIn("main: running", text)
-
-    def test_what_start_cannot_know_it_does_not_report_as_nothing(self):  # [WS-19]
-        self.begin(self.mac, self.one)
-        new = self.person("new", "ann")
-        two = self.clone("new", new)
-        text = self.work(new, two.parent, "start", code=1)
-        self.assertNotIn("No work", text)
-        self.assertIn("checkout", text)
-        self.git(two, "remote", "rename", "origin", "upstream", env=new)
-        self.assertIn("main: running", self.work(new, two, "start"))
-        self.git(two, "remote", "add", "another", "x", env=new)
-        self.git(two, "branch", "--unset-upstream", env=new)
-        self.assertNotIn("No work", self.work(new, two, "start", code=1))
-        wrong = self.person("wrong", "Ann Lee")
-        self.work(wrong, self.clone("wrong", wrong), "start", code=3)
-
-    def test_settings_of_the_checkout_reach_the_server(self):  # [WS-11]
-        self.git(self.one, "config", f"url.{self.root}/team/.insteadOf", "short:", env=self.mac)
-        self.git(self.one, "remote", "set-url", "origin", "short:app.git", env=self.mac)
-        self.begin(self.mac, self.one)
-        self.assertIn("main: running", self.work(self.mac, self.one, "start"))
-
-    def test_a_home_that_cannot_be_written_is_named_at_once(self):
-        self.begin(self.mac, self.one)
-        (self.root / "file").write_text("x", encoding="utf-8")
-        env = {**self.mac, "WORK_SESSIONS_HOME": str(self.root / "file/home")}
-        self.assertIn("main: running", self.work(env, self.one, "start"))
-        begun = time.monotonic()
-        self.assertIn("WORK_SESSIONS_HOME", self.work(env, self.one, "take-over", "--as", "x", "--words", "go", code=1))
-        self.assertLess(time.monotonic() - begun, 10)
-
-    def test_strict_git_settings_do_not_stop_it(self):
-        self.git(self.one, "config", "--global", "safe.bareRepository", "explicit", env=self.mac)
-        self.git(self.one, "config", "--global", "init.defaultObjectFormat", "sha256", env=self.mac)
-        self.begin(self.mac, self.one)
-        self.assertIn("main: running", self.work(self.mac, self.one, "start"))
-
-    def test_one_home_on_two_machines_is_two_places_and_the_first_is_found_again(self):  # [WS-3]
-        run = self.begin(self.mac, self.one)
-        self.work(self.mac, self.one, "session", "a", "--task", "t", "--run", run)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--run", run)
-        there = {**self.mac, "WORK_SESSIONS_PLACE": "another machine"}
-        first = self.work(self.mac, self.one, "place")
-        self.assertNotEqual(first, self.work(there, self.one, "place"))
-        self.assertIn("in another place", self.work(there, self.one, "show"))
-        self.assertNotIn("app-x", self.work(there, self.one, "clean", "--apply"))
-        self.assertEqual(first, self.work(self.mac, self.one, "place"))
-        self.assertIn("here, 0 file", self.work(self.mac, self.one, "show"))
-        link = self.root / "link"
-        try:
-            link.symlink_to(self.mac["WORK_SESSIONS_HOME"], target_is_directory=True)
-        except OSError:
-            return
-        self.assertEqual(first, self.work({**self.mac, "WORK_SESSIONS_HOME": str(link)}, self.one, "place"))
-
-    def test_two_projects_with_the_same_last_name(self):  # [WS-17]
-        self.git(self.root, "init", "-q", "--bare", "mine.git")
-        env = self.person("both", "ann", state=self.root / "mine.git")
-        one = self.clone("both", env)
-        two = self.root / "places/both/app2"
-        self.git(self.root, "clone", "-q", str(self.root / "team/app.git"), str(two), env=env)
-        self.git(one, "remote", "set-url", "origin", "git@host.invalid:Team/App.git", env=env)
-        self.git(two, "remote", "set-url", "origin", "git@host.invalid:group/app.git", env=env)
-        run = self.begin(env, one)
-        self.work(env, one, "set", "--run", run, "--state", "waiting", "--words", "change")
-        text = self.work(env, two, "start")
-        self.assertNotIn("Take over now", text)
-        self.assertIn("team/app", text)
-        self.assertIn("team/app", self.work(env, two, "take-over", "--as", "x", "--words", "go", code=3))
-        self.work(env, two, "take-over", "--as", "x", "--same-project", code=3)
-        self.work(env, two, "take-over", "--as", "x", "--words", "yes, the same", "--same-project")
-        self.assertNotIn("begun for", self.work(env, two, "start"))
-        self.git(one, "remote", "set-url", "origin", "git@host.invalid:team/app.git", env=env)
-        self.assertNotIn("begun for", self.work(env, one, "start"))
-
-    def test_a_branch_without_the_settings_finds_the_same_state(self):  # [WS-11, WS-19]
-        self.git(self.one, "branch", "old", env=self.mac)
-        (self.one / ".agents").mkdir()
-        (self.one / ".agents/work-sessions.json").write_text('{"state_repository": "plans"}', encoding="utf-8")
-        run = self.begin(self.mac, self.one)
-        old = self.root / "old"
-        self.git(self.one, "worktree", "add", "-q", str(old), "old", env=self.mac)
-        self.assertIn(run, self.work(self.mac, old, "start"))
-        self.commit(self.one, "settings", self.mac)
-        self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
-        other = self.person("fresh", "ann")
-        two = self.clone("fresh", other)
-        self.git(two, "switch", "-q", "--detach", "HEAD~1", env=other)
-        self.assertFalse((two / ".agents").exists())
-        self.assertIn(run, self.work(other, two, "start"))
-
-    def test_a_checkout_older_than_the_settings(self):  # [WS-19]
-        for name, how in (("late", ()), ("narrow", ("--single-branch", "-b", "old"))):
-            self.server("branch", "-f", "old", "main") if name == "late" else None
-            env = self.person(name, "ann")
-            if name == "late":
-                late = self.clone(name, env)
-                (self.one / ".agents").mkdir()
-                (self.one / ".agents/work-sessions.json").write_text('{"state_repository": "plans"}', encoding="utf-8")
-                self.commit(self.one, "settings", self.mac)
-                self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
-                self.begin(self.mac, self.one)
-            else:
-                late = self.root / "places" / name
-                self.git(self.root, "clone", "-q", *how, str(self.root / "team/app.git"), str(late), env=env)
-            with self.subTest(name):
-                text = self.work(env, late, "start")
-                self.assertIn("main: running", text)
-                self.assertIn("older than", text)
-                self.assertIn("older than", self.work(env, late, "take-over", "--as", "x", "--new", "--confirm-visible", code=3))
-
-    def test_nothing_saved_names_the_other_known_repositories(self):  # [WS-19]
-        plans = self.clone("mac", self.mac, of="plans")
-        self.git(plans, "commit", "-q", "--allow-empty", "-m", "x", env=self.mac)
-        self.begin(self.mac, plans)
-        self.assertRegex(self.work(self.mac, self.one, "start"), r"(?s)No work is saved in team/app.*team/plans")
-
-    def test_a_take_over_that_arrived_is_reported(self):  # [WS-13]
-        if os.name == "nt" or os.geteuid() == 0:
-            self.skipTest("this account may write everywhere")
-        self.begin(self.mac, self.one)
-        home = Path(self.mac["WORK_SESSIONS_HOME"])
-        (home / "known.json").unlink()
-        folders = [Path(top) for top, _, _ in os.walk(home)]
-        for one in folders:
-            one.chmod(0o555)
-        (home / "lock").chmod(0o444)
-        try:
-            self.assertIn("main.2.", self.work(self.mac, self.one, "take-over", "--as", "x", "--words", "go"))
-        finally:
-            for one in folders:
-                one.chmod(0o755)
-
-    def test_the_coordinator_can_save_at_once(self):  # [WS-15]
-        run = self.begin(self.mac, self.one)
-        self.work(self.mac, self.one, "save", "coordinator", self.note("the plan"), "--run", run)
-        self.assertIn("the plan", self.work(self.mac, self.one, "show", "coordinator"))
-
-    def test_notes_come_from_the_input_too(self):  # [WS-15]
-        run = self.begin(self.mac, self.one)
-        for text, code in (("the pl\u00e4n", 0), ("", 3)):
-            done = subprocess.run([sys.executable, str(PROGRAM), "save", "coordinator", "-", "--run", run], cwd=self.one, env=self.mac,
-                                  input=text.encode(), capture_output=True)
-            self.assertEqual(code, done.returncode, done.stderr)
-        self.assertIn("the pl\u00e4n", self.work(self.mac, self.one, "show", "coordinator"))
-
-    def test_a_stream_beside_the_run_must_be_the_same(self):
-        run = self.begin(self.mac, self.one)
-        self.work(self.mac, self.one, "check", "--run", run, "--stream", "main")
-        self.assertIn("docs", self.work(self.mac, self.one, "check", "--run", run, "--stream", "docs", code=3))
-
-    def test_work_under_another_name_is_no_quiet_nothing(self):  # [WS-19]
-        self.begin(self.mac, self.one)
-        (self.one / ".agents").mkdir()
-        (self.one / ".agents/work-sessions.json").write_text('{"project": "app-fork"}', encoding="utf-8")
-        self.assertIn("Ask the user", self.work(self.mac, self.one, "start"))
-        blob = self.git(self.one, "rev-parse", "HEAD", env=self.mac)
-        self.server("update-ref", "-d", "refs/work/ann/app/main")
-        self.server("update-ref", "refs/work/ann/old", blob)
-        self.assertNotIn("No work is saved", self.work(self.mac, self.one, "start"))
-
-    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this account may write everywhere")
-    def test_a_store_that_can_only_be_read(self):  # [WS-19]
-        self.begin(self.mac, self.one)
-        store = Path(self.mac["WORK_SESSIONS_HOME"]) / "store"
-        shutil.rmtree(store)
-        self.work(self.mac, self.one, "start")
-        folders = [Path(top) for top, _, _ in os.walk(store)]
-        self.work(self.mac, self.one, "set", "--state", "waiting", "--words", "x", "--run", self.run_of(self.work(self.mac, self.one, "start")))
-        shutil.rmtree(store)
-        self.git(self.root, "init", "-q", "--bare", str(folders[1]))
-        folders = [Path(top) for top, _, _ in os.walk(store)]
-        for one in folders:
-            one.chmod(0o555)
-        try:
-            self.assertIn("main: waiting", self.work(self.mac, self.one, "start"))
-        finally:
-            for one in folders:
-                one.chmod(0o755)
-
-    def test_settings_of_the_caller_stay(self):  # [WS-11]
-        self.git(self.one, "config", "http.version", "HTTP/2", env=self.mac)
-        self.git(self.one, "remote", "set-url", "origin", "short:app.git", env=self.mac)
-        env = {**self.mac, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{self.root}/team/.insteadOf", "GIT_CONFIG_VALUE_0": "short:"}
-        self.begin(env, self.one)
-
-
-class WithSessions(Case):
-    def setUp(self):
-        super().setUp()
-        self.mac = self.person("mac", "ann")
-        self.one = self.clone("mac", self.mac)
-        self.run_name = self.begin(self.mac, self.one)
-        for name in ("a", "b"):
-            self.session(name, "--task", "t")
-
-    def session(self, name, *more):
-        self.work(self.mac, self.one, "session", name, *more, "--run", self.run_name)
-
-    def new(self, session="a", branch="work/x"):
-        self.work(self.mac, self.one, "new", session, "--branch", branch, "--run", self.run_name)
+    def new(self, session="a", branch="work/x", *more):
+        self.work(self.mac, self.one, "take", branch, "--new", "--confirm-first", *more)
+        self.made.setdefault(session, []).append(branch)
         return self.one.parent / f"app-{branch.split('/')[-1]}"
 
-    def copy(self, session="a", days=1):
-        self.work(self.mac, self.one, "copy", session, "--purpose", "review", "--days", days, "--run", self.run_name)
+    def save(self, where, *more, env=None, text="State", code=0):
+        return self.work(env or self.mac, where, "save", self.note(text), "--confirm-first", *more, code=code)
+
+    def done(self, session="a"):
+        for branch in self.made.get(session, []):
+            self.work(self.mac, self.one, "save", "--state", "done", "--branch", branch)
+
+    def other(self, who="ann", place="other"):
+        """A second environment, of the same person or of another one."""
+        env = self.person(place, who)
+        return env, self.clone(place, env)
+
+    def branch_with_a_commit(self, name="work/x"):
+        """A worktree with a commit that the server has too."""
+        folder = self.new(branch=name)
+        (folder / "own.txt").write_text("own\n", encoding="utf-8")
+        self.commit(folder, "own work", self.mac)
+        self.git(folder, "push", "-q", "origin", name, env=self.mac)
+        return folder
+
+    def with_files(self, folder, *more, env=None):
+        listed = re.search(r"--push ([0-9a-f]+)", self.work(env or self.mac, folder, "save", "--files"))[1]
+        return self.work(env or self.mac, folder, "save", "--files", "--push", listed, *more)
+
+    def saved(self, folder):
+        self.with_files(folder)
+        self.done()
+        return self.clean("--apply")
+
+    def files_of(self, branch="work/x", of="app"):
+        return json.loads(self.server("show", f"refs/work/{branch}:state.json", of=of))["files"]
+
+    def copy(self, days=1):
+        self.work(self.mac, self.one, "copy", "--purpose", "review", "--days", days)
         return next((k, Path(e["path"])) for k, e in self.registry(self.mac).items() if e["kind"] == "copy")
 
     def settings(self, **entries):
@@ -511,9 +144,6 @@ class WithSessions(Case):
         (self.one / ".agents/work-sessions.json").write_text(json.dumps(entries), encoding="utf-8")
         self.commit(self.one, "settings", self.mac)
         self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
-
-    def done(self, session="a"):
-        self.session(session, "--status", "done")
 
     def clean(self, *more, env=None):
         return self.work(env or self.mac, self.one, "clean", *more)
@@ -532,211 +162,633 @@ class WithSessions(Case):
         self.commit(plans, "p", self.mac)
         self.git(plans, "push", "-q", "origin", "HEAD:main", env=self.mac)
 
+    def outer(self):
+        """A pushed branch with a submodule in use, on a branch of its own."""
+        self.fill_plans()
+        folder = self.with_submodule()
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.git(folder / "sub", "switch", "-qc", "inner", env=self.mac)
+        return folder, folder / "sub"
 
-class Worktrees(WithSessions):
-    def test_the_same_folder_name_in_another_place_is_not_here(self):  # [WS-20]
+    def push_files(self, folder, *more, env=None):
+        env = env or self.mac
+        text = self.work(env, folder, "save", "--files", *more)
+        return text, self.save(folder, "--files", *more, "--push", re.search(r"--push (\w+)", text)[1], env=env)
+
+    def failing_hook(self, clone, name="post-checkout"):
+        hook = clone / ".git/hooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ntouch made\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        return hook
+
+
+class Who(WithClones):
+    def test_without_an_address_nothing_is_written(self):  # [WS-2]
+        nobody = self.person("new", None)
+        two = self.clone("new", nobody)
+        self.assertIn("user.email", self.save(two, env=nobody, code=3))
+        self.assertIn("user.email", self.work(nobody, two, "take", "work/x", "--new", "--confirm-first", code=3))
+        self.save(self.one)
+        text = self.work(nobody, two, "start")
+        self.assertIn("user.email", text)
+        self.assertIn("main", text)
+        self.assertEqual(1, len(self.server("for-each-ref", "refs/work").splitlines()))
+
+    def test_the_same_person_in_another_account_sees_the_note_as_their_own(self):  # [WS-1]
+        self.branch_with_a_commit()
+        self.save(self.one.parent / "app-x", "--state", "paused", "--as", "agent one")
+        env, two = self.other()
+        text = self.work(env, two, "start")
+        self.assertRegex(text, r"(?s)Your work:\s+work/x: paused.*agent one")
+        self.assertNotIn("Work of others", text)
+
+    def test_two_addresses_of_one_person(self):  # [WS-1]
+        (self.one / ".mailmap").write_text("Ann <ann@example.org> <ann@work.example>\n", encoding="utf-8")
+        self.commit(self.one, "map", self.mac)
+        self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
+        self.save(self.new(), "--state", "handed-over", "--words", "go on there")
+        env, two = self.other()
+        self.git(two, "config", "user.email", "ann@work.example", env=env)
+        self.assertRegex(self.work(env, two, "start"), r"(?s)Your work:\s+work/x")
+
+    def test_an_address_is_the_same_in_capital_letters(self):  # [WS-1]
+        self.save(self.one, "--state", "handed-over", "--words", "go on")
+        env = {**self.mac, "GIT_AUTHOR_EMAIL": "Ann@Example.org"}
+        self.assertRegex(self.work(env, self.one, "start"), r"Your work:\s+main")
+
+    def test_the_address_of_the_environment_counts(self):  # [WS-1]
+        env = {**self.mac, "GIT_AUTHOR_EMAIL": "bob@example.org"}
+        self.save(self.one, env=env)
+        self.assertRegex(self.work(env, self.one, "start"), r"Your work:\s+main")
+        self.assertRegex(self.work(self.mac, self.one, "start"), r"Work of others:\s+main")
+
+    def test_the_first_note_needs_a_confirmation(self):  # [WS-4]
+        text = self.work(self.mac, self.one, "save", self.note(), code=3)
+        self.assertIn("can read", text)
+        self.assertIn("ann@example.org", text)
+        self.assertIn("no commit", text)
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "mine", env=self.mac)
+        self.assertNotIn("no commit", self.work(self.mac, self.one, "save", self.note(), code=3))
+        self.save(self.one)
+        self.work(self.mac, self.one, "take", "work/y", "--new")
+
+    def test_places_differ_and_a_label_can_change(self):  # [WS-3]
+        env, two = self.other()
+        first, second = self.work(self.mac, self.one, "place"), self.work(env, two, "place")
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, self.work(self.mac, self.one, "place"))
+        self.assertIn("laptop", self.work(self.mac, self.one, "place", "--name", "laptop"))
+
+    def test_a_note_holds_nothing_private_that_the_program_adds(self):  # [WS-5]
         folder = self.new()
-        self.assertTrue(folder.is_dir())
         (folder / "new.txt").write_text("x", encoding="utf-8")
-        self.assertRegex(self.work(self.mac, self.one, "show"), r"app-x .*here, 1 file")
-        other = self.person("other", "ann")
-        two = self.clone("other", other)
-        self.git(two, "worktree", "add", "-q", "-b", "work/x", "../app-x", env=other)
-        text = self.work(other, two, "show")
-        self.assertNotIn("here,", text)
-        self.assertRegex(text, r"app-x .*in another place")
+        self.with_files(folder)
+        notes = self.git(self.root / "team/app.git", "log", "-p", "--first-parent", "--format=%B", "refs/work/work/x")
+        for private in (str(self.root), os.uname().nodename if hasattr(os, "uname") else "no-such-host"):
+            self.assertNotIn(private, notes)
 
-    def test_a_worktree_belongs_to_one_session(self):  # [WS-21]
-        folder = self.new()
-        self.assertIn("session a", self.work(self.mac, self.one, "adopt", "b", folder, "--run", self.run_name, code=3))
-        docs = self.begin(self.mac, self.one, "--stream", "docs")
-        self.work(self.mac, self.one, "session", "c", "--task", "t", "--run", docs)
-        self.work(self.mac, self.one, "adopt", "c", folder, "--run", docs, code=3)
-        self.work(self.mac, self.one, "adopt", "a", folder, "--run", self.run_name)
+    def test_one_home_on_two_machines_is_two_places_and_the_first_is_found_again(self):  # [WS-3]
+        self.new()
+        there = {**self.mac, "WORK_SESSIONS_PLACE": "another machine"}
+        first = self.work(self.mac, self.one, "place")
+        self.assertNotEqual(first, self.work(there, self.one, "place"))
+        self.assertNotIn("app-x", self.work(there, self.one, "clean", "--apply"))
+        self.assertEqual(first, self.work(self.mac, self.one, "place"))
+        link = self.root / "link"
+        try:
+            link.symlink_to(self.mac["WORK_SESSIONS_HOME"], target_is_directory=True)
+        except OSError:
+            return
+        self.assertEqual(first, self.work({**self.mac, "WORK_SESSIONS_HOME": str(link)}, self.one, "place"))
+
+
+class Notes(WithClones):
+    def test_two_people_and_two_branches(self):  # [WS-12, case 3]
+        self.save(self.branch_with_a_commit("work/eclipse"), "--state", "paused", text="next: the tests")
+        ravi, two = self.other("ravi", "ravi")
+        self.work(ravi, two, "take", "work/login", "--new", "--confirm-first")
+        self.work(ravi, two.parent / "app-login", "save", "--state", "paused")
+        text = self.work(self.mac, self.one, "start")
+        self.assertRegex(text, r"(?s)Your work:\s+work/eclipse: paused.*Work of others:\s+work/login: paused.*ravi")
+        text = self.work(ravi, two, "start")
+        self.assertRegex(text, r"(?s)Your work:\s+work/login: paused.*Work of others:\s+work/eclipse: paused.*ann")
+        self.assertIn("next: the tests", self.work(ravi, two, "show", "work/eclipse"))
+        self.assertIn("ann", self.work(ravi, two, "take", "work/eclipse", code=3))
+
+    def test_a_branch_on_the_branch_of_somebody_else(self):  # [WS-12, case 4]
+        self.branch_with_a_commit("work/eclipse")
+        self.git(self.one, "push", "-q", "origin", ":refs/work/work/eclipse", env=self.mac)
+        ravi, two = self.other("ravi", "ravi")
+        self.git(two, "switch", "-qc", "work/login-2", "--no-track", "origin/work/eclipse", env=ravi)
+        self.git(two, "commit", "-q", "--allow-empty", "-m", "login", env=ravi)
+        self.git(two, "push", "-q", "origin", "work/login-2", env=ravi)
+        self.git(self.one, "fetch", "-q", env=self.mac)
+        mine, his = self.work(self.mac, self.one, "start"), self.work(ravi, two, "start")
+        self.assertRegex(mine, r"without a note.*\n\s+work/eclipse")
+        self.assertNotIn("login-2", mine)
+        self.assertRegex(his, r"without a note.*\n\s+work/login-2")
+        self.assertNotIn("work/eclipse", his)
+
+    def test_a_merge_at_the_end_does_not_change_whose_branch_it_is(self):  # [WS-12]
+        self.git(self.one, "switch", "-qc", "work/m", env=self.mac)
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "mine", env=self.mac)
+        ravi, two = self.other("ravi", "ravi")
+        self.git(two, "commit", "-q", "--allow-empty", "-m", "his", env=ravi)
+        self.git(two, "push", "-q", "origin", "main", env=ravi)
+        self.git(self.one, "fetch", "-q", env=self.mac)
+        self.git(self.one, "merge", "-q", "--no-edit", "origin/main", env={**self.mac, "GIT_AUTHOR_EMAIL": "bot@example.org"})
+        self.assertIn("work/m", self.work(self.mac, self.one, "start"))
+
+    def test_a_commit_of_somebody_else_leaves_the_note_with_its_person(self):  # [WS-26, case 5]
+        folder = self.branch_with_a_commit()
+        self.save(folder, "--state", "paused")
+        ravi, two = self.other("ravi", "ravi")
+        self.git(two, "switch", "-q", "work/x", env=ravi)
+        self.git(two, "commit", "-q", "--allow-empty", "-m", "a correction", env=ravi)
+        self.git(two, "push", "-q", "origin", "work/x", env=ravi)
+        text = self.work(self.mac, self.one, "start")
+        self.assertRegex(text, r"(?s)Your work:\s+work/x: paused.*commits that are not here")
+        self.assertRegex(self.work(ravi, two, "start"), r"(?s)Work of others:\s+work/x")
+
+    def test_whose_words_are_needed(self):  # [WS-16]
+        folder = self.branch_with_a_commit()
+        self.assertIn("working", self.work(self.mac, self.one, "take", "work/x", code=3))  # also in the clone that has it
+        self.assertIn("words", self.work(self.mac, folder, "save", "--state", "handed-over", code=3))
+        env, two = self.other()
+        self.assertIn("working", self.work(env, two, "take", "work/x", code=3))
+        self.work(self.mac, folder, "save", "--state", "paused")
+        self.assertIn("paused", self.work(env, two, "take", "work/x", code=3))
+        self.work(self.mac, folder, "save", "--state", "working", code=3)
+        self.work(self.mac, folder, "save", "--state", "handed-over", "--words", "I go to the other machine")
+        self.assertIn("I go to the other machine", self.work(env, two, "start"))
+        ravi, three = self.other("ravi", "ravi")
+        self.assertIn("ann", self.work(ravi, three, "take", "work/x", code=3))
+        self.work(env, two, "take", "work/x", "--as", "agent two")
+        self.assertTrue((two.parent / "app-x/own.txt").exists())
+        self.assertRegex(self.work(env, two, "start"), r"work/x: working.*\n.*agent two")
+
+    def test_done_work_starts_again_only_with_words(self):  # [WS-16]
+        folder = self.branch_with_a_commit()
         self.done()
-        self.work(self.mac, self.one, "adopt", "b", folder, "--run", self.run_name)
-        self.assertRegex(self.work(self.mac, self.one, "show"), r"(?s)b \[active\].*app-x")
-        self.assertEqual(1, len(self.registry(self.mac)))
-        self.assertRegex(self.clean("--apply"), "session b is active")
+        self.assertNotRegex(self.work(self.mac, self.one, "start"), r"work/x: ")
+        self.work(self.mac, folder, "save", "--state", "working", code=3)
+        self.assertIn("done", self.work(self.mac, self.one, "take", "work/x", code=3))
+        self.work(self.mac, self.one, "take", "work/x", "--words", "one more option")
+        self.assertIn("work/x: working", self.work(self.mac, self.one, "start"))
 
-    def test_an_adopted_copy_is_no_copy_any_more(self):  # [WS-21, WS-31]
+    def test_a_session_that_lost_the_work_cannot_write(self):  # [WS-13, WS-14, case 7]
+        folder = self.branch_with_a_commit()
+        self.work(self.mac, folder, "check")
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "I am at the other machine")
+        before = self.server("for-each-ref", "refs/work")
+        self.assertIn("Stop", self.work(self.mac, folder, "check", code=3))
+        self.assertIn("work/x", self.save(folder, code=3))
+        self.assertEqual(before, self.server("for-each-ref", "refs/work"))
+        self.work(self.mac, folder, "take", "work/x", "--words", "back again")
+        self.work(self.mac, folder, "check")
+        self.assertIn("Stop", self.work(env, two.parent / "app-x", "check", code=3))
+
+    def test_check_needs_work_that_goes_on(self):  # [WS-14]
+        folder = self.new()
+        self.work(self.mac, folder, "save", "--state", "paused")
+        self.assertIn("paused", self.work(self.mac, folder, "check", code=3))
+        self.assertIn("no note", self.work(self.mac, self.one, "check", code=3))
+
+    def slow_git(self):
+        """A git that waits before each push, so that two programs always meet."""
+        folder = self.root / "slow"
+        folder.mkdir()
+        real = shutil.which("git")
+        (folder / "git").write_text(f'#!/bin/sh\ncase " $* " in *" push "*) sleep 1;; esac\nexec "{real}" "$@"\n', encoding="utf-8")
+        (folder / "git").chmod(0o755)
+        return f"{folder}{os.pathsep}{self.mac['PATH']}"
+
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
+    def test_one_of_two_sessions_wins(self):  # [WS-13]
+        self.save(self.branch_with_a_commit(), "--state", "handed-over", "--words", "go on")
+        path, clones = self.slow_git(), [self.other(place=f"p{i}") for i in range(3)]
+        running = [subprocess.Popen([sys.executable, "-I", str(PROGRAM), "take", "work/x"], cwd=two, env={**env, "PATH": path},
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for env, two in clones]
+        texts = [one.communicate()[0] for one in running]
+        self.assertEqual([0, 3, 3], sorted(one.returncode for one in running), "".join(texts))
+        for (env, two), one in zip(clones, running):
+            self.assertEqual(one.returncode == 0, (two.parent / "app-x").exists())
+            self.assertEqual(one.returncode == 0, bool(self.git(two, "branch", "--list", "work/x", env=env)))
+
+    def test_a_note_in_between_is_not_replaced(self):  # [WS-13]
+        folder = self.new()
+        push = work.output
+
+        def slow(*args, **more):
+            if "push" in args and not slow.met:
+                slow.met = True
+                self.save(folder, text="of the other session")
+            return push(*args, **more)
+        slow.met = False
+        with mock.patch.object(work, "output", slow):
+            self.assertEqual(3, self.inside(self.mac, folder, "save", self.note("mine"))[0])
+        self.assertIn("of the other session", self.work(self.mac, self.one, "show", "work/x"))
+
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
+    def test_a_lost_answer_of_a_push_is_no_failure(self):  # [WS-13]
+        folder = self.root / "lossy"
+        folder.mkdir()
+        real = shutil.which("git")
+        (folder / "git").write_text(f'#!/bin/sh\n"{real}" "$@" || exit $?\ncase " $* " in *" push "*) exit 1;; esac\n', encoding="utf-8")
+        (folder / "git").chmod(0o755)
+        self.save(self.one, env={**self.mac, "PATH": f"{folder}{os.pathsep}{self.mac['PATH']}"})
+        self.save(self.one, text="second")
+
+    def test_a_note_can_be_read_with_git_alone(self):  # [WS-10]
+        self.save(self.one, text="the pl\u00e4n")
+        self.git(self.root, "clone", "-q", "team/app.git", "plain")
+        self.git(self.root / "plain", "fetch", "-q", "origin", "refs/work/main")
+        self.assertEqual("the pl\u00e4n", self.git(self.root / "plain", "show", "FETCH_HEAD:note.md"))
+
+    def test_what_a_save_keeps(self):  # [WS-15]
+        folder = self.new()
+        self.assertRegex(self.work(self.mac, self.one, "start"), "work/x: working")
+        self.save(folder, text="the plan")
+        self.work(self.mac, folder, "save", "--state", "paused")
+        text = self.work(self.mac, folder, "show")
+        self.assertIn("the plan", text)
+        self.assertIn("paused", text)
+        self.save(folder, text="a better plan")
+        text = self.work(self.mac, folder, "show")
+        self.assertIn("paused", text)
+        self.assertNotIn("the plan", text)
+        self.assertIn("needs a text", self.work(self.mac, self.one, "save", "--confirm-first", code=3))
+
+    def test_a_text_comes_from_the_input_too(self):  # [WS-15]
+        folder = self.new()
+        for text, code in (("the pl\u00e4n", 0), ("", 3)):
+            done = subprocess.run([sys.executable, str(PROGRAM), "save", "-"], cwd=folder, env=self.mac, input=text.encode(), capture_output=True)
+            self.assertEqual(code, done.returncode, done.stderr)
+        self.assertIn("the pl\u00e4n", self.work(self.mac, folder, "show"))
+
+    def test_the_note_of_another_person_on_the_main_branch(self):  # [WS-17, case 11]
+        self.save(self.one)
+        ravi, two = self.other("ravi", "ravi")
+        text = self.save(two, env=ravi, code=3)
+        self.assertIn("ann", text)
+        self.assertIn("branch of your own", text)
+        self.assertIn("ann@", self.server("log", "-1", "--format=%ae", "refs/work/main"))
+
+    def test_two_people_share_a_branch(self):  # [WS-17, case 6]
+        self.save(self.branch_with_a_commit(), text="of Ann")
+        ravi, two = self.other("ravi", "ravi")
+        self.git(two, "switch", "-q", "work/x", env=ravi)
+        self.assertIn("ann", self.save(two, env=ravi, code=3))
+        text = self.work(ravi, two, "take", "work/x", "--words", "Ann and I share this", "--confirm-first")
+        self.assertIn("of Ann", text)
+        self.save(two, env=ravi, text="of both")
+        self.assertRegex(self.work(self.mac, self.one, "start"), r"(?s)Work of others:\s+work/x")
+        self.assertEqual("of Ann", self.server("show", "refs/work/work/x~2:note.md"))
+
+    def test_work_without_a_commit(self):  # [case 8]
+        self.save(self.new(branch="work/study"), "--state", "paused", text="read three papers")
+        self.git(self.one.parent / "app-study", "push", "-q", "origin", "work/study", env=self.mac)
+        env, two = self.other()
+        self.assertRegex(self.work(env, two, "start"), r"Your work:\s+work/study: paused")
+        self.work(env, two, "take", "work/study", "--words", "continue")
+
+    def test_a_repository_without_a_server(self):  # [WS-11]
+        self.git(self.one, "remote", "remove", "origin", env=self.mac)
+        folder = self.new()
+        self.assertIn("only on this machine", self.save(folder, "--state", "paused"))
+        self.assertRegex(self.work(self.mac, self.one, "start"), "(?s)only on this machine.*work/x: paused")
+        self.work(self.mac, folder, "take", "work/x", "--words", "go on")
+        self.done()
+        self.assertIn("can go", self.clean())
+
+    def test_another_name_of_the_remote(self):  # [WS-11]
+        self.save(self.one)
+        self.git(self.one, "remote", "rename", "origin", "upstream", env=self.mac)
+        self.assertRegex(self.work(self.mac, self.one, "start"), "main: working")
+        self.git(self.one, "remote", "add", "another", "x", env=self.mac)
+        self.git(self.one, "branch", "--unset-upstream", env=self.mac)
+        text = self.work(self.mac, self.one, "start", code=1)
+        self.assertNotIn("No branch", text)
+
+    def test_notes_go_where_the_branch_goes(self):  # [WS-11]
+        self.git(self.root, "clone", "-q", "--bare", "team/app.git", "fork.git")
+        self.git(self.one, "remote", "set-url", "--push", "origin", str(self.root / "fork.git"), env=self.mac)
+        self.save(self.one)
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
+        self.assertRegex(self.work(self.mac, self.one, "start"), "main: working")
+
+    def test_a_newer_note_or_a_too_old_program_is_refused(self):  # [WS-18]
+        self.save(self.one)
+        (self.one / ".agents").mkdir()
+        (self.one / ".agents/work-sessions.json").write_text('{"least_version": "99.0"}', encoding="utf-8")
+        self.assertIn("99.0", self.work(self.mac, self.one, "start", code=3))
+        (self.one / ".agents/work-sessions.json").unlink()
+        self.save(self.new())
+        for text, answer in ((b'{"format": 99}', "newer"), (b"not a state", "damaged")):
+            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.one, input=text, env=self.mac,
+                                  capture_output=True, check=True).stdout.decode().strip()
+            tree = subprocess.run(["git", "mktree"], cwd=self.one, input=f"100644 blob {blob}\tstate.json\n".encode(), env=self.mac,
+                                  capture_output=True, check=True).stdout.decode().strip()
+            commit = self.git(self.one, "commit-tree", tree, "-m", "x", env=self.mac)
+            self.git(self.one, "push", "-q", "-f", "origin", f"{commit}:refs/work/main", env=self.mac)
+            self.work(self.mac, self.one, "take", "main", "--words", "go", code=3 if answer == "newer" else 1)
+            said = self.work(self.mac, self.one, "start", code=1)
+            self.assertIn(answer, said)
+            self.assertIn("work/x: working", said)
+
+    def test_what_cannot_be_read_is_not_reported_as_nothing(self):  # [WS-19, WS-51]
+        self.git(self.one, "remote", "set-url", "origin", str(self.root / "gone.git"), env=self.mac)
+        text = self.work(self.mac, self.one, "start", code=1)
+        self.assertIn("cannot be read", text)
+        self.assertNotIn("No branch", text)
+        text = self.work(self.mac, self.root, "start", code=1)
+        self.assertIn("checkout", text)
+        self.assertNotIn("No branch", text)
+
+    def test_nothing_saved(self):  # [WS-12]
+        self.assertIn("No branch has a note", self.work(self.mac, self.one, "start"))
+
+    def test_settings_of_the_checkout_and_the_caller_reach_the_server(self):  # [WS-11]
+        self.git(self.one, "config", f"url.{self.root}/team/.insteadOf", "short:", env=self.mac)
+        self.git(self.one, "remote", "set-url", "origin", "short:app.git", env=self.mac)
+        self.save(self.one)
+        self.git(self.one, "config", "--unset-all", f"url.{self.root}/team/.insteadOf", env=self.mac)
+        env = {**self.mac, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{self.root}/team/.insteadOf", "GIT_CONFIG_VALUE_0": "short:"}
+        self.assertIn("main: working", self.work(env, self.one, "start"))
+
+    def test_a_home_that_cannot_be_written_is_named_at_once(self):
+        self.save(self.one)
+        (self.root / "file").write_text("x", encoding="utf-8")
+        env = {**self.mac, "WORK_SESSIONS_HOME": str(self.root / "file/home")}
+        self.assertIn("main: working", self.work(env, self.one, "start"))
+        begun = time.monotonic()
+        self.assertIn("WORK_SESSIONS_HOME", self.save(self.one, env=env, code=1))
+        self.assertLess(time.monotonic() - begun, 10)
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this account may write everywhere")
+    def test_start_works_in_a_clone_that_can_only_be_read(self):  # [WS-12, WS-19]
+        env, two = self.other()
+        self.save(self.new(), text="far", env=self.mac)
+        folders = [Path(top) for top, _, _ in os.walk(two)]
+        for one in folders:
+            one.chmod(0o555)
+        try:
+            self.assertRegex(self.work(env, two, "start"), r"Your work:\s+work/x: working")
+            self.assertIn("far", self.work(env, two, "show", "work/x"))
+        finally:
+            for one in folders:
+                one.chmod(0o755)
+
+    def test_start_changes_nothing(self):  # [WS-12]
+        self.save(self.branch_with_a_commit())
+        env, two = self.other()
+
+        def look():
+            return self.git(two, "for-each-ref", env=env), sorted(str(one) for one in two.rglob("*") if "objects" not in one.parts)
+        before = look()
+        self.work(env, two, "start")
+        self.work(env, two, "show", "work/x")
+        self.assertEqual(before, look())
+
+    def test_a_note_starts_no_hook_and_saved_files_do(self):  # [WS-10]
+        folder = self.new()
+        self.failing_hook(self.one, "pre-push")
+        self.save(folder)
+        (folder / "new.txt").write_text("x", encoding="utf-8")
+        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "save", "--files"))[1]
+        if os.name != "nt":
+            self.work(self.mac, folder, "save", "--files", "--push", listed, code=1)
+            self.assertEqual("", self.files_of())
+
+    def test_what_is_only_here_is_said(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        self.assertNotIn("only in this folder", self.save(folder))
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "not pushed", env=self.mac)
+        self.assertRegex(self.save(folder), r"only in this folder: 1 file.*1 commit")
+        env, two = self.other()
+        self.assertRegex(self.work(env, two, "start"), r"only there: 1 file.*1 commit")
+        self.with_files(folder)
+        self.assertNotIn("only in this folder", self.save(folder, text="later"))
+        self.assertNotEqual("", self.files_of())
+        (folder / "loose.txt").write_text("y", encoding="utf-8")
+        self.assertRegex(self.save(folder), r"only in this folder: 1 file")
+        self.assertNotEqual("", self.files_of())  # the older version is better than nothing
+
+    def test_a_name_below_the_name_of_another_note(self):  # [WS-10]
+        self.new(branch="fix")
+        self.done()
+        self.git(self.one, "worktree", "remove", str(self.one.parent / "app-fix"), env=self.mac)
+        self.git(self.one, "branch", "-m", "fix", "old", env=self.mac)
+        new = ("take", "fix/login", "--new", "--confirm-first")
+        self.assertIn("forget fix", self.work(self.mac, self.one, *new, code=3))
+        self.server("update-ref", "-d", "refs/work/fix")
+        self.work(self.mac, self.one, *new)
+        self.assertIn("refs/removed/work/", self.git(self.one, "for-each-ref", "refs/removed", env=self.mac))
+        self.assertIn("fix/login", self.work(self.mac, self.one, "take", "fix", "--new", code=3))
+
+    def test_a_done_note_can_be_deleted(self):  # [WS-36]
+        folder = self.new()
+        (folder / "new.txt").write_text("x", encoding="utf-8")
+        self.with_files(folder)
+        self.assertIn("done", self.work(self.mac, self.one, "forget", "work/x", code=3))
+        self.done()
+        text = self.work(self.mac, self.one, "forget", "work/x")
+        self.assertIn("files", text)
+        self.assertNotEqual("", self.server("for-each-ref", "refs/work"))
+        commit = re.search(r"--commit ([0-9a-f]{40})", text)[1]
+        self.work(self.mac, self.one, "forget", "work/x", "--commit", "0" * 40, code=3)
+        ravi, two = self.other("ravi", "ravi")
+        self.assertIn("ann", self.work(ravi, two, "forget", "work/x", "--commit", commit, code=3))
+        self.work(self.mac, self.one, "forget", "work/x", "--commit", commit)
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
+        self.clean("--apply")
+        self.assertFalse(folder.exists())
+
+
+class Worktrees(WithClones):
+    def test_a_branch_begins_only_when_the_name_is_free(self):  # [WS-24]
+        self.branch_with_a_commit()
+        self.assertIn("--new", self.work(self.mac, self.one, "take", "work/y", "--words", "go", code=3))
+        self.work(self.mac, self.one, "take", "work/x", "--new", code=3)
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--new", code=3)
+        self.server("update-ref", "-d", "refs/work/work/x")
+        self.git(two, "update-ref", "-d", "refs/remotes/origin/work/x", env=env)
+        self.assertIn("exists", self.work(env, two, "take", "work/x", "--new", "--confirm-first", code=3))
+        self.work(self.mac, self.one, "take", "bad..name", "--new", code=3)
+
+    def test_a_branch_without_a_note_needs_words(self):  # [WS-16]
+        self.git(self.one, "switch", "-qc", "work/far", env=self.mac)
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "far", env=self.mac)
+        self.git(self.one, "push", "-q", "origin", "work/far", env=self.mac)
+        env, two = self.other()
+        self.assertIn("ann", self.work(env, two, "take", "work/far", code=3))
+        self.work(env, two, "take", "work/far", "--words", "go on", "--confirm-first")
+
+    def test_the_worktree_that_has_the_branch_is_used(self):  # [WS-21]
+        self.git(self.one, "worktree", "add", "-q", "-b", "work/hand", "../by-hand", env=self.mac)
+        folder = self.one.parent / "by-hand"
+        self.save(folder)
+        self.assertEqual("worktree", next(iter(self.registry(self.mac).values()))["kind"])
+        self.assertIn("by-hand", self.work(self.mac, self.one, "take", "work/hand", "--words", "go on"))
+        self.assertFalse((self.one.parent / "app-hand").exists())
+        self.save(self.one)
+        self.assertEqual(1, len(self.registry(self.mac)))
+
+    def test_a_copy_that_gets_a_branch_is_no_copy_any_more(self):  # [WS-21, WS-31]
         _, folder = self.copy(days=0)
         self.git(folder, "switch", "-qc", "good", env=self.mac)
-        self.work(self.mac, self.one, "adopt", "b", folder, "--run", self.run_name)
+        self.save(folder)
         self.clean("--apply")
         self.assertTrue(folder.exists())
 
-    def test_an_existing_branch_comes_from_the_server_and_is_never_old(self):
-        other_env = self.person("other", "ann")
-        other = self.clone("other", other_env)
-        self.git(other, "switch", "-qc", "work/far", env=other_env)
+    def test_an_existing_branch_comes_from_the_server_and_is_never_old(self):  # [WS-24]
+        env, other = self.other()
+        self.git(other, "switch", "-qc", "work/far", env=env)
         for text in ("one", "two"):
             (other / "far.txt").write_text(text, encoding="utf-8")
-            self.commit(other, text, other_env)
-            self.git(other, "push", "-q", "origin", "work/far", env=other_env)
+            self.commit(other, text, env)
+            self.git(other, "push", "-q", "origin", "work/far", env=env)
             if text == "one":
                 self.git(self.one, "fetch", "-q", env=self.mac)
                 self.git(self.one, "branch", "-q", "work/far", "origin/work/far", env=self.mac)
-        self.assertEqual("two", (self.new(branch="work/far") / "far.txt").read_text(encoding="utf-8"))
+        self.work(self.mac, self.one, "take", "work/far", "--words", "go", "--confirm-first")
+        self.assertEqual("two", (self.one.parent / "app-far/far.txt").read_text(encoding="utf-8"))
         self.git(self.one, "branch", "-q", "work/split", "main", env=self.mac)
         folder = self.one.parent / "tmp"
         self.git(self.one, "worktree", "add", "-q", str(folder), "work/split", env=self.mac)
         (folder / "s.txt").write_text("mine", encoding="utf-8")
         self.commit(folder, "mine", self.mac)
         self.git(self.one, "worktree", "remove", str(folder), env=self.mac)
-        self.git(other, "push", "-q", "origin", "work/far:work/split", env=other_env)
-        self.assertIn("both", self.work(self.mac, self.one, "new", "a", "--branch", "work/split", "--run", self.run_name, code=3))
+        self.git(other, "push", "-q", "origin", "work/far:work/split", env=env)
+        self.assertIn("both", self.work(self.mac, self.one, "take", "work/split", "--words", "go", code=3))
 
-    def test_a_failure_leaves_no_folder_and_no_record(self):
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
+    def test_a_failure_leaves_no_folder_and_no_record(self):  # [WS-25]
         hook = self.root / "team/app.git/hooks/pre-receive"
         hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         hook.chmod(0o755)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--run", self.run_name, code=1)
+        self.work(self.mac, self.one, "take", "work/x", "--new", "--confirm-first", code=1)
         self.assertFalse((self.one.parent / "app-x").exists())
         self.assertEqual("main", self.git(self.one, "branch", "--format=%(refname:short)", env=self.mac))
+        self.assertEqual("", self.git(self.one, "for-each-ref", "refs/work", env=self.mac))
         self.assertEqual({}, self.registry(self.mac))
 
     def test_a_copy_is_a_detached_worktree_that_is_only_recorded_here(self):  # [WS-22]
         key, folder = self.copy()
         self.assertEqual("", self.git(folder, "branch", "--show-current", env=self.mac))
-        self.assertEqual([], [t for s in json.loads(self.server("show", "refs/work/ann/app/main:state.json"))["sessions"] for t in s["worktrees"]])
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
         self.assertRegex(self.clean("--apply"), "in use until")
         self.assertTrue(folder.exists())
         self.work(self.mac, self.one, "finish", key)
         self.clean("--apply")
         self.assertFalse(folder.exists())
 
-    def test_the_way_there_and_back(self):  # [WS-26]
-        folder = self.new()
+    def test_the_way_there_and_back(self):  # [WS-20, WS-26, case 2]
+        folder = self.branch_with_a_commit()
         (folder / "loose.txt").write_text("x", encoding="utf-8")
-        other = self.person("other", "ann")
-        two = self.clone("other", other)
-        run = self.run_of(self.work(other, two, "take-over", "--as", "y", "--words", "I am at the other machine"))
-        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
-        self.work(other, two, "new", "a", "--branch", "work/x", "--run", run)
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "I am at the other machine")
         there = two.parent / "app-x"
         (there / "more.txt").write_text("x", encoding="utf-8")
-        self.commit(there, "more", other)
-        self.git(there, "push", "-q", "origin", "work/x", env=other)
-        text = self.work(self.mac, self.one, "show")
-        self.assertRegex(text, r"app-x .*here, 1 file")
+        self.commit(there, "more", env)
+        self.git(there, "push", "-q", "origin", "work/x", env=env)
+        text = self.work(self.mac, self.one, "start")
+        self.assertRegex(text, r"app-x, here, 1 file")
         self.assertRegex(text, r"the server has commits that are not here")
-        self.assertRegex(text, r"went on later in")
+        self.assertIn("not here", self.work(self.mac, self.one, "take", "work/x", "--words", "back"))
         self.git(folder, "pull", "-q", "origin", "work/x", env=self.mac)
-        run = self.run_of(self.work(self.mac, self.one, "take-over", "--as", "z", "--words", "back"))
-        self.work(self.mac, self.one, "adopt", "a", folder, "--run", run)
-        line = next(line for line in self.work(self.mac, self.one, "show").splitlines() if "here," in line)
-        self.assertNotIn("not here", line)
-        self.assertNotIn("later", line)
+        self.assertNotIn("not here", self.work(self.mac, self.one, "start"))
 
     def test_a_branch_of_the_server_that_this_clone_does_not_follow(self):  # [WS-24]
-        folder = self.new(branch="work/far")
-        (folder / "far.txt").write_text("far", encoding="utf-8")
-        self.commit(folder, "far", self.mac)
-        self.git(folder, "push", "-q", "origin", "work/far", env=self.mac)
+        self.branch_with_a_commit("work/far")
         env = self.person("narrow", "ann")
         two = self.root / "places/narrow/app"
         two.parent.mkdir(parents=True)
         self.git(self.root, "clone", "-q", "--single-branch", str(self.root / "team/app.git"), str(two), env=env)
-        run = self.run_of(self.work(env, two, "take-over", "--as", "y", "--words", "go"))
-        self.assertIn("from the server", self.work(env, two, "new", "a", "--branch", "work/far", "--run", run))
-        self.assertTrue((two.parent / "app-far/far.txt").exists())
-
-    def test_finished_work(self):  # [WS-16]
-        def set_(code=0):
-            return self.work(self.mac, self.one, "set", "--state", "finished", "--run", self.run_name, code=code)
-        self.assertIn("a, b", set_(code=3))
-        folder = self.new()
-        self.done("a")
-        self.done("b")
-        self.done("coordinator")
-        self.assertIn("here", self.work(self.mac, self.one, "show"))
-        self.clean("--apply")
-        self.assertFalse(folder.exists())
-        self.assertNotIn("use its branch", self.work(self.mac, self.one, "show"))
-        set_()
-        self.assertRegex(self.work(self.mac, self.one, "start"), "(?s)main: finished.*Nothing is left to do")
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/y", "--run", self.run_name, code=3)
-        self.work(self.mac, self.one, "take-over", "--as", "x", code=3)
-        self.work(self.mac, self.one, "take-over", "--as", "x", "--words", "one more option")
-        self.assertIn("coordinator [active]", self.work(self.mac, self.one, "show"))
+        self.assertIn("from the server", self.work(env, two, "take", "work/far", "--words", "go"))
+        self.assertTrue((two.parent / "app-far/own.txt").exists())
 
     def test_a_rewritten_branch_is_not_called_newer(self):  # [WS-26]
-        folder = self.new()
-        (folder / "b.txt").write_text("b", encoding="utf-8")
-        self.commit(folder, "b", self.mac)
-        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
-        two = self.clone("other", self.person("other", "ann"))
-        env = self.seed_env
+        folder = self.branch_with_a_commit()
+        env, two = self.other()
         self.git(two, "switch", "-q", "work/x", env=env)
         self.git(two, "commit", "-q", "--amend", "-m", "rewritten", env=env)
         self.git(two, "push", "-q", "--force", "origin", "work/x", env=env)
-        text = self.work(self.mac, self.one, "show")
+        text = self.work(self.mac, self.one, "start")
         self.assertIn("commits that are not here", text)
         self.assertNotIn("newer", text)
         self.git(folder, "fetch", "-q", env=self.mac)
-        self.assertIn("both have commits", self.work(self.mac, self.one, "show"))
+        self.assertIn("both have commits", self.work(self.mac, self.one, "start"))
 
-    def test_a_safety_copy_comes_back_as_it_was(self):  # [WS-28]
-        folder = self.new()
-        (folder / "a.txt").write_text("first\n", encoding="utf-8")
-        self.commit(folder, "before the rebase", self.mac)
-        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+    def test_start_knows_before_a_fetch_that_both_have_commits(self):  # [WS-26]
+        folder = self.branch_with_a_commit()
+        env, two = self.other()
+        self.git(two, "switch", "-q", "work/x", env=env)
+        self.git(two, "commit", "-q", "--allow-empty", "-m", "there", env=env)
+        self.git(two, "push", "-q", "origin", "work/x", env=env)
+        self.assertNotIn("both have", self.work(self.mac, self.one, "start"))
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "here", env=self.mac)
+        self.assertIn("both have", self.work(self.mac, self.one, "start"))
+
+    def test_saved_files_come_back_as_they_were(self):  # [WS-28]
+        folder = self.branch_with_a_commit()
         old = self.git(folder, "rev-parse", "HEAD", env=self.mac)
         self.git(folder, "commit", "-q", "--amend", "-m", "after the rebase", env=self.mac)
         (folder / "a.txt").write_text("later\n", encoding="utf-8")
         (folder / "notes").mkdir()
         (folder / "notes/n.txt").write_text("forced", encoding="utf-8")
         self.git(folder, "add", "-f", "notes/n.txt", env=self.mac)
-        text = self.work(self.mac, folder, "safety-copy", "x")
-        text = self.work(self.mac, folder, "safety-copy", "x", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
-        ref = re.search(r"refs/archive/\S+", text)[0]
-        env = self.person("other", "ann")
-        two = self.clone("other", env)
-        run = self.run_of(self.work(env, two, "take-over", "--as", "y", "--words", "go"))
-
-        def back(branch="work/x", copy=ref, code=0):
-            return self.work(env, two, "new", "a", "--branch", branch, "--safety-copy", copy, "--run", run, code=code)
-        self.assertIn("refs/archive", back(copy="refs/heads/work/x", code=3))
-        self.assertIn("does not have", back(copy=ref + "y", code=3))
-        self.git(two, "branch", "work/x", "main", env=env)
-        self.assertIn(old, back())
+        self.with_files(folder, "--state", "handed-over", "--words", "go on there")
+        env, two = self.other()
+        self.git(two, "branch", "-q", "work/x", "main", env=env)
+        self.assertIn(old, self.work(env, two, "take", "work/x"))
         there = two.parent / "app-x"
         self.assertEqual("after the rebase", self.git(there, "log", "-1", "--format=%s", env=env))
         self.assertEqual("later\n", (there / "a.txt").read_text(encoding="utf-8"))
         self.assertEqual({"a.txt", "notes/n.txt"}, set(self.git(there, "diff", "--name-only", "HEAD", env=env).split()))
-        self.git(two, "switch", "-qc", "work/own", env=env)
+
+    def test_own_commits_are_not_moved_for_saved_files(self):  # [WS-28]
+        self.copied()
+        env, two = self.other(place="third")
+        self.git(two, "switch", "-qc", "work/x", "--no-track", "main", env=env)
         self.git(two, "commit", "-q", "--allow-empty", "-m", "own", env=env)
         self.git(two, "switch", "-q", "main", env=env)
-        self.assertIn("work/own-2", back("work/own", code=3))
-        self.assertFalse((two.parent / "app-own").exists())
+        self.assertIn("commits that", self.work(env, two, "take", "work/x", "--words", "go", code=3))
+        self.assertFalse((two.parent / "app-x").exists())
+        self.assertEqual("own", self.git(two, "log", "-1", "--format=%s", "work/x", env=env))
 
-    def copied(self, *after):
-        """A worktree with one commit and one loose file, in a safety copy that a second place can get."""
-        folder = self.new()
-        (folder / "a.txt").write_text("first\n", encoding="utf-8")
-        self.commit(folder, "own work", self.mac)
-        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+    def test_saved_files_and_a_folder_that_is_here(self):  # [WS-28]
+        folder, env, two, command = self.copied()
+        self.git(folder, "stash", "-q", "-u", env=self.mac)
+        text = self.work(self.mac, self.one, "take", "work/x", "--words", "back")
+        self.assertIn("git show", text)
+        self.assertIn(self.files_of(), text)
+
+    def copied(self):
+        """A worktree with one commit and one loose file, both saved, and a second place that can get them."""
+        folder = self.branch_with_a_commit()
         (folder / "wip.txt").write_text("wip", encoding="utf-8")
-        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "safety-copy", "x"))[1]
-        ref = re.search(r"refs/archive/\S+", self.work(self.mac, folder, "safety-copy", "x", "--push", listed))[0]
-        env = self.person("other", "ann")
-        two = self.clone("other", env)
-        run = self.run_of(self.work(env, two, "take-over", "--as", "y", "--words", "go"))
-        return folder, env, two, ("new", "a", "--branch", "work/x", "--safety-copy", ref, "--run", run)
+        self.with_files(folder)
+        env, two = self.other()
+        return folder, env, two, ("take", "work/x", "--words", "go")
 
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
     def test_a_failure_leaves_no_branch_on_the_unfinished_commit(self):  # [WS-25, WS-28]
         _, env, two, command = self.copied()
-        hook = two / ".git/hooks/post-checkout"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-        hook.chmod(0o755)
+        hook = self.failing_hook(two)
+        notes = self.server("for-each-ref", "refs/work")
         for before in ("", self.git(two, "rev-parse", "HEAD", env=env)):
             if before:
                 self.git(two, "branch", "work/x", before, env=env)
             self.work(env, two, *command, code=1)
             self.assertEqual(before, self.git(two, "for-each-ref", "--format=%(objectname)", "refs/heads/work/x", env=env))
             self.assertFalse((two.parent / "app-x").exists())
+        self.assertEqual(notes, self.server("for-each-ref", "refs/work"))
         hook.unlink()
         self.work(env, two, *command)
         self.assertEqual("own work", self.git(two, "log", "-1", "--format=%s", "work/x", env=env))
@@ -744,32 +796,30 @@ class Worktrees(WithSessions):
 
     def test_a_commit_of_another_session_in_between_stays_on_its_branch(self):  # [WS-25]
         _, env, two, command = self.copied()
-        self.git(two, "worktree", "add", "-q", "--no-track", "-b", "work/x", "../other", "origin/work/x~1", env=env)
-        there = two.parent / "other"
-        self.assertIn("in use in another worktree", self.work(env, two, *command, code=3))
+        self.git(two, "branch", "-q", "--no-track", "work/x", "origin/work/x~1", env=env)
 
-        def another(*args, look=work.from_copy):
+        def another(*args, look=work.from_files):
             found = look(*args)
-            self.git(there, "commit", "-q", "--allow-empty", "-m", "of the other session", env=env)
+            commit = self.git(two, "commit-tree", "work/x^{tree}", "-p", "work/x", "-m", "of the other session", env=env)
+            self.git(two, "update-ref", "refs/heads/work/x", commit, env=env)
             return found
 
         def later(main, *args):
-            self.git(main, "update-ref", "refs/heads/work/x", self.git(there, "rev-parse", "HEAD", env=env), env=env)
+            commit = self.git(two, "commit-tree", "work/x^{tree}", "-p", "work/x", "-m", "still later", env=env)
+            self.git(two, "update-ref", "refs/heads/work/x", commit, env=env)
             raise RuntimeError("stopped")
-        with mock.patch.object(work, "from_copy", another):
+        with mock.patch.object(work, "from_files", another):
             self.assertNotEqual(0, self.inside(env, two, *command)[0])
-        mine = self.git(there, "rev-parse", "HEAD", env=env)
         self.assertEqual("of the other session", self.git(two, "log", "-1", "--format=%s", "work/x", env=env))
-        self.git(there, "switch", "-q", "--detach", env=env)
         self.git(two, "branch", "-f", "work/x", "origin/work/x~1", env=env)
         with mock.patch.object(work, "made", later):
             self.assertNotEqual(0, self.inside(env, two, *command)[0])
-        self.assertEqual(mine, self.git(two, "rev-parse", "work/x", env=env))
+        self.assertEqual("still later", self.git(two, "log", "-1", "--format=%s", "work/x", env=env))
         self.assertFalse((two.parent / "app-x").exists())
 
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
     def test_files_that_git_calls_changed_in_a_fresh_checkout_come_back(self):  # [WS-28]
         (self.one / "m.txt").write_bytes(b"a\r\nb\r\n")
-        self.git(self.one, "add", "m.txt", env=self.mac)
         self.commit(self.one, "with line ends", self.mac)
         (self.one / ".gitattributes").write_text("* text\n", encoding="utf-8")
         self.git(self.one, "add", ".gitattributes", env=self.mac)
@@ -784,7 +834,7 @@ class Worktrees(WithSessions):
         self.work(env, two, *command)
         self.assertEqual("wip", (two.parent / "app-x/wip.txt").read_text(encoding="utf-8"))
 
-    def test_work_that_went_on_after_the_copy_is_not_called_a_rebase(self):  # [WS-28]
+    def test_work_that_went_on_after_the_note_is_not_called_a_rebase(self):  # [WS-28]
         folder, env, two, command = self.copied()
         self.git(folder, "commit", "-q", "--allow-empty", "-m", "later work of another session", env=self.mac)
         self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
@@ -792,69 +842,54 @@ class Worktrees(WithSessions):
         self.assertIn("went on", text)
         self.assertNotIn("force", text)
 
-    def test_show_knows_before_a_fetch_that_both_have_commits(self):  # [WS-26]
-        folder, env, two, _ = self.copied()
-        self.git(two, "switch", "-q", "work/x", env=env)
-        self.git(two, "commit", "-q", "--allow-empty", "-m", "there", env=env)
-        self.git(two, "push", "-q", "origin", "work/x", env=env)
-        self.assertNotIn("both have", self.work(self.mac, self.one, "show"))
-        self.git(folder, "commit", "-q", "--allow-empty", "-m", "here", env=self.mac)
-        self.assertIn("both have", self.work(self.mac, self.one, "show"))
-
-    def test_finished_work_gets_no_session_without_a_take_over(self):  # [WS-16]
-        self.done("a")
-        self.done("b")
-        self.work(self.mac, self.one, "set", "--state", "finished", "--run", self.run_name)
-        self.done("coordinator")
-        for change in (("c", "--task", "more"), ("a", "--status", "active")):
-            self.assertIn("take over", self.work(self.mac, self.one, "session", *change, "--run", self.run_name, code=3))
-
-    def test_bad_settings_of_a_second_repository_leave_nothing(self):  # [WS-25]
+    def test_bad_settings_leave_nothing(self):  # [WS-25]
         plans = self.clone("mac", self.mac, of="plans")
         (plans / ".agents").mkdir()
         (plans / ".agents/work-sessions.json").write_text('{"least_version": "99"}', encoding="utf-8")
         self.commit(plans, "settings", self.mac)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/p", "--repo", plans, "--run", self.run_name, code=3)
-        self.work(self.mac, self.one, "copy", "a", "--purpose", "p", "--repo", plans, "--run", self.run_name, code=3)
+        self.work(self.mac, self.one, "take", "work/p", "--new", "--repo", plans, code=3)
+        self.work(self.mac, self.one, "copy", "--purpose", "p", "--repo", plans, code=3)
         self.assertFalse((plans.parent / "plans-p").exists())
         self.assertEqual("", self.git(plans, "branch", "--list", "work/p", env=self.mac))
         self.assertEqual(1, len(self.git(plans, "worktree", "list", env=self.mac).splitlines()))
 
     def test_a_copy_says_that_it_lacks_loose_files(self):  # [WS-22]
-        copy = ("copy", "a", "--purpose", "review", "--run", self.run_name)
+        copy = ("copy", "--purpose", "review")
         self.assertNotIn("without a commit", self.work(self.mac, self.one, *copy))
         (self.one / "loose.txt").write_text("x", encoding="utf-8")
         self.assertIn("without a commit", self.work(self.mac, self.one, *copy))
 
     def test_a_branch_that_was_never_pushed_is_not_replaced_by_an_empty_one(self):  # [WS-24]
         self.new()
-        env = self.person("other", "ann")
-        two = self.clone("other", env)
-        run = self.run_of(self.work(env, two, "take-over", "--as", "y", "--words", "go"))
-        self.assertIn("only in", self.work(env, two, "new", "a", "--branch", "work/x", "--run", run, code=3))
+        self.work(self.mac, self.one, "place", "--name", "laptop")
+        self.work(self.mac, self.one.parent / "app-x", "save")
+        env, two = self.other()
+        self.assertRegex(self.work(env, two, "take", "work/x", "--words", "go", code=3), "(?s)only.*laptop.*--state done")
         self.assertFalse((two.parent / "app-x").exists())
-        self.assertIn("new branch", self.work(env, two, "new", "a", "--branch", "work/x", "--base", "main", "--run", run))
+        self.work(env, two, "take", "work/x", "--new", "--words", "go", code=3)
 
     def test_a_worktree_that_was_deleted_by_hand(self):  # [WS-25]
         folder = self.new()
         shutil.rmtree(folder)
-        text = self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--run", self.run_name, code=3)
-        self.assertIn(f"git worktree remove", text)
+        text = self.work(self.mac, self.one, "take", "work/x", "--words", "go", code=3)
+        self.assertIn("git worktree remove", text)
         self.assertNotIn("prune", text)
         self.assertFalse(folder.exists())
         self.git(self.one, "worktree", "remove", str(folder), env=self.mac)
-        self.new()
+        self.work(self.mac, self.one, "take", "work/x", "--words", "go")
+        self.assertTrue(folder.exists())
 
     def test_a_failure_does_not_touch_the_folder_of_another_session(self):  # [WS-25]
-        bring = work.bring
+        made = work.made
 
-        def slow(*args):
-            if args[2] == "fix/login":
+        def slow(main, folder, *args):
+            if args[-1] == "fix/login":
                 self.new("a", "feat/login")
                 (self.one.parent / "app-login/loose.txt").write_text("x", encoding="utf-8")
-            return bring(*args)
-        with mock.patch.object(work, "bring", slow):
-            code, text = self.inside(self.mac, self.one, "new", "b", "--branch", "fix/login", "--run", self.run_name)
+            return made(main, folder, *args)
+        self.save(self.one)
+        with mock.patch.object(work, "made", slow):
+            code, text = self.inside(self.mac, self.one, "take", "fix/login", "--new")
         self.assertEqual(3, code, text)
         self.assertTrue((self.one.parent / "app-login/loose.txt").exists())
         self.assertEqual("", self.git(self.one, "branch", "--list", "fix/login", env=self.mac))
@@ -863,42 +898,34 @@ class Worktrees(WithSessions):
         bring = work.bring
 
         def slow(*args):
+            found = bring(*args)
             self.git(self.one, "branch", "work/x", env=self.mac)
-            self.git(self.one, "commit", "-q", "--allow-empty", "-m", "x", env=self.mac)
-            return bring(*args)
-        with mock.patch.object(work, "bring", slow), mock.patch.object(work, "record", side_effect=RuntimeError("no")):
-            self.assertEqual(1, self.inside(self.mac, self.one, "new", "b", "--branch", "work/x", "--run", self.run_name)[0])
+            return found
+        with mock.patch.object(work, "bring", slow):
+            self.assertNotEqual(0, self.inside(self.mac, self.one, "take", "work/x", "--new", "--confirm-first")[0])
         self.assertIn("work/x", self.git(self.one, "branch", "--list", "work/x", env=self.mac))
 
-    def test_the_same_branch_name_in_two_repositories(self):  # [WS-27]
+    def test_the_same_branch_name_in_two_repositories(self):  # [case 9]
         plans = self.clone("mac", self.mac, of="plans")
         self.git(plans, "commit", "-q", "--allow-empty", "-m", "x", env=self.mac)
         self.new()
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--repo", plans, "--run", self.run_name)
+        self.work(self.mac, self.one, "take", "work/x", "--new", "--repo", plans, "--confirm-first")
         there = plans.parent / "plans-x"
-        self.work(self.mac, there, "save", "a", self.note("from there"), "--run", self.run_name)
-        self.work(self.mac, there, "check", "--run", self.run_name)
-        self.assertIn("main: running", self.work(self.mac, there, "start"))
-
-    def test_a_worktree_in_a_second_repository(self):  # [WS-20]
-        plans = self.clone("mac", self.mac, of="plans")
-        self.git(plans, "commit", "-q", "--allow-empty", "-m", "x", env=self.mac)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/p", "--repo", plans, "--run", self.run_name)
-        self.assertRegex(self.work(self.mac, self.one, "show"), r"plans-p .*here, 0 file")
+        self.save(there, "--state", "paused", text="from there")
+        self.assertIn("work/x: working", self.work(self.mac, self.one, "start"))
+        self.assertIn("work/x: paused", self.work(self.mac, there, "start"))
 
     @unittest.skipIf(os.name == "nt", "needs a shell script")
     def test_a_hook_that_fails_leaves_nothing(self):  # [WS-25]
-        hook = self.one / ".git/hooks/post-checkout"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\ntouch made\nexit 1\n", encoding="utf-8")
-        hook.chmod(0o755)
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--run", self.run_name, code=1)
-        self.work(self.mac, self.one, "copy", "a", "--purpose", "x", "--run", self.run_name, code=1)
+        self.failing_hook(self.one)
+        self.work(self.mac, self.one, "take", "work/x", "--new", "--confirm-first", code=1)
+        self.work(self.mac, self.one, "copy", "--purpose", "x", code=1)
         self.assertEqual("", self.git(self.one, "branch", "--list", "work/x", env=self.mac))
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
         self.assertEqual(1, len(self.git(self.one, "worktree", "list", env=self.mac).splitlines()))
 
     def test_days_are_not_negative(self):  # [WS-22]
-        self.work(self.mac, self.one, "copy", "a", "--purpose", "x", "--days", "-1", "--run", self.run_name, code=3)
+        self.work(self.mac, self.one, "copy", "--purpose", "x", "--days", "-1", code=3)
 
     @unittest.skipUnless(sys.platform == "darwin", "this file system may not be able to do it")
     def test_data_is_shared(self):  # [WS-23]
@@ -915,8 +942,9 @@ class Worktrees(WithSessions):
         (self.one / "data").mkdir()
         (self.one / "data/big.bin").write_bytes(b"x" * 100000)
         self.settings(data=["data"])
-        out = self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--run", self.run_name)
+        out = self.work(self.mac, self.one, "take", "work/x", "--new", "--confirm-first")
         shared = self.one.parent / "app-x/data"
+        self.assertRegex(out, r"The folder is .*app-x\n")
         if "without extra space" in out:
             self.assertEqual(100000, (shared / "big.bin").stat().st_size)
         else:
@@ -928,15 +956,649 @@ class Worktrees(WithSessions):
     def test_no_worktree_in_the_inside_of_a_submodule(self):
         self.fill_plans()
         folder = self.with_submodule()
-        self.work(self.mac, folder, "new", "a", "--branch", "work/s", "--repo", "sub", "--run", self.run_name, code=3)
+        self.work(self.mac, folder, "take", "work/s", "--new", "--repo", "sub", code=3)
 
 
-class Cleaning(WithSessions):
+class Review(WithClones):
+    """Faults that a review found."""
+
+    def held(self, name="loose.txt"):
+        """Is there a name in this clone that leads to a commit with this file?"""
+        return self.git(self.one, "log", "--all", "--format=%H", "-m", "--", name, env=self.mac)
+
+    def test_saved_files_stay_when_the_notes_begin_again(self):  # [WS-42]
+        for how in ("a new server", "forget"):
+            with self.subTest(how):
+                branch = f"work/{how.replace(' ', '-')}"
+                folder = self.new(how, branch)
+                name = f"{how}.txt"
+                (folder / name).write_text("x", encoding="utf-8")
+                self.with_files(folder)
+                self.done(how)
+                if how == "forget":
+                    commit = re.search(r"--commit (\w+)", self.work(self.mac, self.one, "forget", branch))[1]
+                    self.work(self.mac, self.one, "forget", branch, "--commit", commit)
+                else:
+                    self.server("update-ref", "-d", f"refs/work/{branch}")
+                self.clean("--apply")
+                self.assertFalse(folder.exists())
+                text = self.work(self.mac, self.one, "take", branch, "--words", "again", "--confirm-first")
+                self.assertNotEqual("", self.held(name))
+                kept = re.search(r"refs/removed/work/\w+", text)[0]
+                self.assertIn("done", self.git(self.one, "show", f"{kept}:state.json", env=self.mac))
+                self.assertNotIn(name, self.server("log", "--all", "--format=", "--name-only", "-m"))
+
+    def test_a_new_chain_of_another_clone_does_not_remove_the_old_one(self):  # [WS-42]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.with_files(folder)
+        self.server("update-ref", "-d", "refs/work/work/x")
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "go", "--confirm-first")
+        self.git(folder, "stash", "-q", "-u", env=self.mac)
+        self.git(folder, "stash", "drop", "-q", env=self.mac)
+        self.work(self.mac, self.one, "take", "work/x", "--words", "back")
+        self.assertNotEqual("", self.held())
+
+    def test_notes_that_the_server_does_not_have_are_named(self):  # [WS-19]
+        self.save(self.new(), "--state", "paused")
+        self.git(self.root, "init", "-q", "--bare", "new.git")
+        self.git(self.one, "remote", "set-url", "origin", str(self.root / "new.git"), env=self.mac)
+        self.assertRegex(self.work(self.mac, self.one, "start"), r"(?s)the server does not have.*work/x: paused")
+
+    def test_the_first_save_does_not_take_the_branch_of_somebody_else(self):  # [WS-17]
+        ravi, two = self.other("ravi", "ravi")
+        self.git(two, "switch", "-qc", "ravi/a", env=ravi)
+        self.git(two, "commit", "-q", "--allow-empty", "-m", "his", env=ravi)
+        self.git(two, "push", "-q", "origin", "ravi/a", env=ravi)
+        self.git(self.one, "fetch", "-q", env=self.mac)
+        self.git(self.one, "switch", "-q", "ravi/a", env=self.mac)
+        self.assertIn("ravi@", self.save(self.one, code=3))
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
+        self.save(two, env=ravi)
+        self.server("update-ref", "-d", "refs/work/ravi/a")
+        self.save(self.one, "--words", "I go on with this")
+
+    def test_what_is_only_in_the_other_place_is_not_forgotten(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.work(self.mac, folder, "save", "--state", "handed-over", "--words", "go")
+        env, two = self.other()
+        self.assertIn("1 file", self.work(env, two, "take", "work/x"))
+        self.assertIn("1 file", self.work(env, two, "show", "work/x"))
+
+    def test_a_file_that_was_left_out_is_only_here_and_the_others_stay_saved(self):  # [WS-46, WS-47]
+        folder = self.branch_with_a_commit()
+        for name in ("big", "small"):
+            (folder / name).write_text(name, encoding="utf-8")
+        listed = re.search(r"--push (\w+)", self.work(self.mac, folder, "save", "--files", "--leave-out", "big"))[1]
+        self.assertIn("only in this folder: 1 file", self.work(self.mac, folder, "save", "--files", "--leave-out", "big", "--push", listed))
+        self.assertIn("only in this folder: 1 file", self.work(self.mac, folder, "save", "--state", "handed-over", "--words", "go"))
+        env, two = self.other()
+        self.work(env, two, "take", "work/x")
+        self.assertEqual("small", (two.parent / "app-x/small").read_text(encoding="utf-8"))
+
+    def test_a_commit_of_files_that_are_saved_is_said_to_be_only_here(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        for name in "pq":
+            (folder / name).write_text(name, encoding="utf-8")
+        self.with_files(folder)
+        self.git(folder, "add", "p", env=self.mac)
+        self.git(folder, "commit", "-qm", "p", env=self.mac)
+        self.assertIn("only in this folder: 1 commit", self.work(self.mac, folder, "save"))
+        self.assertNotEqual("", self.files_of())
+
+    def test_a_branch_that_was_pushed_to_another_address_comes_from_there(self):  # [WS-11, WS-24]
+        self.git(self.root, "clone", "-q", "--bare", "team/app.git", "fork.git")
+        env, two = self.other()
+        for where, clone in ((self.mac, self.one), (env, two)):
+            self.git(clone, "remote", "set-url", "--push", "origin", str(self.root / "fork.git"), env=where)
+        folder = self.branch_with_a_commit()
+        self.save(folder, "--state", "handed-over", "--words", "go")
+        self.work(env, two, "take", "work/x")
+        self.assertTrue((two.parent / "app-x/own.txt").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without a signal")
+    def test_a_stopped_take_leaves_the_note_as_it_was(self):  # [WS-25, WS-53]
+        self.save(self.branch_with_a_commit(), "--state", "handed-over", "--words", "go")
+        before = self.server("for-each-ref", "refs/work")
+        hook = self.root / "team/app.git/hooks/post-receive"
+        hook.write_text(f"#!/bin/sh\ntest -e '{self.root}/met' && exit 0\ntouch '{self.root}/met'\nsleep 5\n", encoding="utf-8")
+        hook.chmod(0o755)
+        env, two = self.other()
+        program = subprocess.Popen([sys.executable, str(PROGRAM), "take", "work/x"], cwd=two, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(200):
+            if (self.root / "met").exists():
+                break
+            time.sleep(0.05)
+        program.terminate()
+        program.communicate(timeout=30)
+        self.assertNotEqual(0, program.returncode)
+        self.assertEqual(before, self.server("for-each-ref", "refs/work"))
+        self.assertFalse((two.parent / "app-x").exists())
+
+    def test_the_first_note_on_the_work_of_another_person_needs_the_confirmation_too(self):  # [WS-4]
+        self.save(self.branch_with_a_commit())
+        ravi, two = self.other("ravi", "ravi")
+        self.assertIn("no commit", self.work(ravi, two, "take", "work/x", "--words", "I go on", code=3))
+        self.work(ravi, two, "take", "work/x", "--words", "I go on", "--confirm-first")
+
+    def test_branches_without_a_note_of_an_address_with_capitals(self):  # [WS-1]
+        env = {**self.mac, "GIT_AUTHOR_EMAIL": "Ann.B@Example.org"}
+        self.git(self.one, "switch", "-qc", "work/caps", env=env)
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "x", env=env)
+        self.assertIn("work/caps", self.work(env, self.one, "start"))
+
+    def test_a_merged_branch_of_somebody_else_does_not_change_whose_branch_it_is(self):  # [WS-12]
+        self.git(self.one, "switch", "-qc", "work/m", env=self.mac)
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "mine", env=self.mac)
+        self.git(self.one, "switch", "-qc", "his", "main", env=self.mac)
+        late = {**self.mac, "GIT_AUTHOR_EMAIL": "ravi@example.org", "GIT_COMMITTER_DATE": "2036-01-01T00:00:00Z"}
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "his", env=late)
+        self.git(self.one, "switch", "-q", "work/m", env=self.mac)
+        self.git(self.one, "merge", "-q", "--no-ff", "--no-edit", "his", env=self.mac)
+        self.assertRegex(self.work(self.mac, self.one, "start"), r"without a note.*\n\s+work/m")
+
+    def test_two_remotes_and_no_origin(self):  # [WS-11]
+        self.git(self.one, "remote", "rename", "origin", "upstream", env=self.mac)
+        self.git(self.one, "remote", "add", "another", str(self.root / "team/plans.git"), env=self.mac)
+        folder = self.new()
+        self.work(self.mac, folder, "check")
+        self.save(folder)
+
+    def test_a_note_needs_a_branch_that_exists(self):  # [WS-15]
+        self.assertIn("work/typo", self.work(self.mac, self.one, "save", "--state", "done", "--branch", "work/typo", "--confirm-first", code=3))
+        self.assertEqual("", self.server("for-each-ref", "refs/work"))
+
+    def test_a_malformed_note_does_not_hide_the_others(self):  # [WS-19]
+        self.save(self.new())
+        for state in ('{"format": 2, "state": "paused", "place": {"id": "a", "label": "b"}}',
+                      '{"format": 2, "state": "paused", "place": {"id": "a", "label": "b"}, "since": "2026", "files": "--output=x"}'):
+            blobs = [subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.one, input=text.encode(), env=self.mac,
+                                    capture_output=True, check=True).stdout.decode().strip() for text in ("text", state)]
+            tree = subprocess.run(["git", "mktree"], cwd=self.one, input=f"100644 blob {blobs[0]}\tnote.md\n100644 blob {blobs[1]}\tstate.json\n".encode(),
+                                  env=self.mac, capture_output=True, check=True).stdout.decode().strip()
+            commit = self.git(self.one, "commit-tree", tree, "-m", "x", env=self.mac)
+            self.git(self.one, "push", "-q", "-f", "origin", f"{commit}:refs/work/a", env=self.mac)
+            text = self.work(self.mac, self.one, "start", code=1)
+            self.assertIn("damaged", text)
+            self.assertIn("work/x: working", text)
+
+    def test_a_name_that_was_done_is_used_again(self):  # [WS-24]
+        folder = self.new()
+        self.done()
+        self.git(self.one, "worktree", "remove", str(folder), env=self.mac)
+        self.git(self.one, "branch", "-D", "work/x", env=self.mac)
+        self.assertIn("forget work/x", self.work(self.mac, self.one, "take", "work/x", "--new", code=3))
+        self.assertIn("forget work/x", self.work(self.mac, self.one, "take", "work/x", "--words", "again", code=3))
+
+    def test_a_series_of_commits_that_is_not_finished_stays(self):  # [WS-32]
+        folder = self.new()
+        self.git(self.one, "switch", "-qc", "series", env=self.mac)
+        for text in ("one", "two"):
+            (self.one / "a.txt").write_text(text, encoding="utf-8")
+            self.commit(self.one, text, self.mac)
+        (folder / "a.txt").write_text("mine", encoding="utf-8")
+        self.commit(folder, "mine", self.mac)
+        subprocess.run(["git", "cherry-pick", "main..series"], cwd=folder, env=self.mac, capture_output=True)
+        self.commit(folder, "solved", self.mac)
+        self.done()
+        self.assertIn("not finished", self.clean("--apply"))
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this account may read everything")
+    def test_a_folder_that_cannot_be_read_can_have_a_link(self):  # [WS-32]
+        folder, other = self.new(), self.new("b", "work/y")
+        (folder / "node_modules").mkdir()
+        (folder / "node_modules/f").write_text("x", encoding="utf-8")
+        closed = other / "node_modules/closed"
+        closed.mkdir(parents=True)
+        (closed / "link").symlink_to(folder / "node_modules/f")
+        closed.chmod(0)
+        try:
+            self.done()
+            self.assertRegex(self.clean("--apply"), "app-x: stays.*closed")
+        finally:
+            closed.chmod(0o755)
+
+    @unittest.skipIf(os.name == "nt", "needs a shell script")
+    def test_a_branch_from_the_server_goes_when_its_settings_cannot_be_written(self):  # [WS-25]
+        self.branch_with_a_commit("work/far")
+        env, two = self.other()
+        (two / ".git/config.lock").write_text("", encoding="utf-8")
+        self.work(env, two, "take", "work/far", "--words", "go", code=1)
+        self.assertEqual("", self.git(two, "branch", "--list", "work/far", env=env))
+
+    def test_a_save_that_is_refused_leaves_no_record(self):  # [WS-25]
+        self.save(self.one)
+        self.git(self.one, "worktree", "add", "-q", "-b", "work/hand", "../by-hand", env=self.mac)
+        folder = self.one.parent / "by-hand"
+        with mock.patch.object(work.Notes, "write", side_effect=work.Refused("no")):
+            self.assertEqual(3, self.inside(self.mac, folder, "save", self.note())[0])
+        self.assertEqual({}, self.registry(self.mac))
+
+    def test_signatures_in_the_log_change_nothing(self):  # [WS-32]
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"}):
+            self.assertEqual("false", work.output("config", "log.showSignature", at=self.one))
+
+
+class SecondReview(WithClones):
+    """Faults that a second review found."""
+
+    def test_a_submodule_that_is_not_in_use_yet_keeps_its_new_commit(self):  # [WS-43]
+        folder, sub = self.outer()
+        (sub / "p.txt").write_text("new", encoding="utf-8")
+        self.commit(sub, "new", self.mac)
+        self.git(sub, "push", "-q", "origin", "inner", env=self.mac)
+        new = self.git(sub, "rev-parse", "HEAD", env=self.mac)
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "go")
+        there = two.parent / "app-x"
+        (there / "more.txt").write_text("x", encoding="utf-8")
+        text, _ = self.push_files(there, env=env)
+        self.assertRegex(text, r"M\s+sub")
+        self.assertEqual(new, self.server("rev-parse", f"{self.files_of()}:sub"))
+
+    def test_a_new_submodule_that_is_not_in_use_yet_is_saved_again(self):  # [WS-43]
+        self.fill_plans()
+        folder = self.branch_with_a_commit()
+        self.git(folder, "submodule", "add", "-q", str(self.root / "team/plans.git"), "sub", env=self.mac)
+        self.push_files(folder)
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "go")
+        (two.parent / "app-x/more.txt").write_text("x", encoding="utf-8")
+        self.push_files(two.parent / "app-x", env=env)
+        self.assertIn("commit", self.server("ls-tree", self.files_of(), "sub"))
+
+    def test_another_person_in_the_same_clone(self):  # [WS-17]
+        self.save(self.branch_with_a_commit(), "--state", "paused", text="of Ann")
+        env = {**self.mac, "GIT_AUTHOR_EMAIL": "ravi@example.org"}
+        folder = self.one.parent / "app-x"
+        self.assertIn("ann@", self.save(folder, env=env, code=3))
+        self.assertEqual("of Ann", self.server("show", "refs/work/work/x:note.md"))
+        self.work(env, folder, "take", "work/x", "--words", "I go on", "--confirm-first")
+        self.save(folder, env=env)
+
+    def test_a_clone_of_one_branch_only(self):  # [WS-12, WS-17, WS-24]
+        folder = self.branch_with_a_commit()
+        self.server("update-ref", "-d", "refs/work/work/x")
+        (self.one / "later.txt").write_text("x", encoding="utf-8")
+        self.commit(self.one, "later on main", self.mac)
+        self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
+        ravi = self.person("ravi", "ravi")
+        two = self.root / "places/ravi/app"
+        two.parent.mkdir(parents=True)
+        self.git(self.root, "clone", "-q", "--depth", "1", "-b", "work/x", (self.root / "team/app.git").as_uri(), str(two), env=ravi)
+        self.assertIn("ann@", self.save(two, env=ravi, code=3))
+        self.assertIn("main branch", self.work(ravi, two, "start"))
+        self.work(ravi, two, "take", "work/y", "--new", "--confirm-first")
+        self.assertTrue((two.parent / "app-y/later.txt").exists())
+        self.assertFalse((two.parent / "app-y/own.txt").exists())
+        self.assertTrue(folder.exists())
+
+    def test_the_name_of_a_file_that_is_left_out_is_not_published(self):  # [WS-46]
+        folder = self.branch_with_a_commit()
+        for name in ("secret-name", "other"):
+            (folder / name).write_text("x", encoding="utf-8")
+        self.push_files(folder, "--leave-out", "secret-name")
+        self.save(folder)
+        self.assertNotIn("secret-name", self.server("log", "-p", "-m", "refs/work/work/x"))
+        self.assertNotEqual("", self.files_of())
+
+    def test_a_folder_name_with_a_slash_is_left_out_and_the_others_stay_saved(self):  # [WS-46, WS-47]
+        folder = self.branch_with_a_commit()
+        (folder / "private").mkdir()
+        for name in ("private/a", "other"):
+            (folder / name).write_text("x", encoding="utf-8")
+        self.git(folder, "add", ".", env=self.mac)
+        self.push_files(folder, "--leave-out", "private/")
+        self.assertIn("1 file", self.save(folder))
+        self.assertNotEqual("", self.files_of())
+
+    def test_saved_files_that_this_folder_does_not_have_are_not_dropped_in_silence(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder, "--state", "handed-over", "--words", "go")
+        files = self.files_of()
+        (folder / "loose.txt").unlink()
+        self.work(self.mac, folder, "take", "work/x")
+        self.assertEqual(files, self.files_of())
+        self.assertIn(files, self.save(folder))
+        self.assertEqual("", self.files_of())
+
+    def test_taking_a_branch_in_its_own_folder_keeps_what_is_only_there(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.work(self.mac, folder, "save", "--state", "paused")
+        self.work(self.mac, folder, "take", "work/x", "--words", "continue")
+        env, two = self.other()
+        self.assertIn("only there: 1 file", self.work(env, two, "start"))
+
+    def test_all_worktrees_that_are_done_go_at_once(self):  # [WS-33]
+        folders = [self.new("a", f"work/{name}") for name in "xyz"]
+        self.done()
+        self.clean("--apply")
+        self.assertEqual([False] * 3, [one.exists() for one in folders])
+
+    def test_files_that_a_submodule_saved_itself_let_the_outer_one_go_on(self):  # [WS-43]
+        folder, sub = self.outer()
+        (sub / "loose.txt").write_text("x", encoding="utf-8")
+        self.assertIn("submodule sub", self.work(self.mac, folder, "save", "--files", code=3))
+        self.push_files(sub)
+        self.push_files(folder)
+        self.done()
+        self.server("update-ref", "-d", "refs/work/inner", of="plans")
+        self.assertIn("submodule sub", self.clean("--apply"))
+        self.assertTrue(folder.exists())
+
+    def test_a_commit_of_a_submodule_that_is_only_here_is_said(self):  # [WS-47]
+        folder, sub = self.outer()
+        (sub / "p.txt").write_text("new", encoding="utf-8")
+        self.commit(sub, "new", self.mac)
+        self.git(folder, "add", "sub", env=self.mac)
+        self.git(folder, "commit", "-qm", "sub", env=self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.assertIn("only in this folder: 1 commit", self.save(folder))
+
+    def test_a_branch_that_another_session_moved_first_stays_there(self):  # [WS-25]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        env, two = self.other()
+        self.git(two, "branch", "-q", "--no-track", "work/x", "origin/work/x~1", env=env)
+
+        def another(*args, look=work.from_files):
+            found = look(*args)
+            self.git(two, "update-ref", "refs/heads/work/x", "origin/work/x", env=env)
+            return found
+        with mock.patch.object(work, "from_files", another):
+            self.assertNotEqual(0, self.inside(env, two, "take", "work/x", "--words", "go")[0])
+        self.assertEqual("own work", self.git(two, "log", "-1", "--format=%s", "work/x", env=env))
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without a signal")
+    def test_a_second_signal_does_not_stop_the_way_back(self):  # [WS-53]
+        self.save(self.branch_with_a_commit(), "--state", "paused")
+        before = self.server("for-each-ref", "refs/work")
+        hook = self.root / "team/app.git/hooks/post-receive"
+        hook.write_text(f"#!/bin/sh\ntest -e '{self.root}/met' || {{ touch '{self.root}/met'; sleep 5; }}\n", encoding="utf-8")
+        slow = hook.with_name("pre-receive")
+        slow.write_text(f"#!/bin/sh\ntest ! -e '{self.root}/met' || sleep 2\n", encoding="utf-8")
+        for one in (hook, slow):
+            one.chmod(0o755)
+        env, two = self.other()
+        program = subprocess.Popen([sys.executable, str(PROGRAM), "take", "work/x", "--words", "go"], cwd=two, env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+        for _ in range(200):
+            if (self.root / "met").exists():
+                break
+            time.sleep(0.05)
+        for _ in range(4):
+            program.terminate()
+            time.sleep(0.2)
+        program.communicate(timeout=30)
+        self.assertEqual(before, self.server("for-each-ref", "refs/work"))
+        self.assertFalse((two.parent / "app-x").exists())
+
+    def test_the_history_of_a_submodule_that_is_not_in_use_is_named(self):  # [WS-43]
+        folder, _ = self.outer()
+        self.git(folder, "submodule", "deinit", "-q", "sub", env=self.mac)
+        self.assertRegex(self.work(self.mac, folder, "save", "--files"), "not in use.*sub")
+
+    def test_files_in_the_folder_of_a_submodule_that_is_not_in_use(self):  # [WS-43]
+        folder, _ = self.outer()
+        self.git(folder, "submodule", "deinit", "-q", "sub", env=self.mac)
+        self.work(self.mac, folder, "save", "--files")
+        (folder / "sub").mkdir(exist_ok=True)
+        (folder / "sub/stray.txt").write_text("x", encoding="utf-8")
+        self.assertIn("sub", self.work(self.mac, folder, "save", "--files", code=3))
+
+    def test_a_note_in_the_middle_of_a_rebase(self):  # [WS-15, WS-40]
+        folder = self.branch_with_a_commit()
+        (folder / "a.txt").write_text("mine", encoding="utf-8")
+        self.commit(folder, "mine", self.mac)
+        (self.one / "a.txt").write_text("other", encoding="utf-8")
+        self.commit(self.one, "other", self.mac)
+        subprocess.run(["git", "rebase", "main"], cwd=folder, env=self.mac, capture_output=True)
+        self.assertIn("work/x is paused", self.save(folder, "--state", "paused"))
+        self.assertIn("only in this folder", self.save(folder))
+        self.assertIn("not finished", self.work(self.mac, folder, "save", "--files", code=3))
+
+    def test_a_new_commit_of_a_submodule_that_a_setting_hides_is_only_here(self):  # [WS-47]
+        folder, sub = self.outer()
+        self.git(sub, "commit", "-q", "--allow-empty", "-m", "new", env=self.mac)
+        self.git(sub, "push", "-q", "origin", "inner", env=self.mac)
+        self.git(folder, "config", "diff.ignoreSubmodules", "all", env=self.mac)
+        self.assertIn("only in this folder: 1 file", self.save(folder))
+
+    def test_a_changed_file_that_a_mark_hides_is_only_here(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        self.git(folder, "update-index", "--skip-worktree", "a.txt", env=self.mac)
+        (folder / "a.txt").write_text("hidden", encoding="utf-8")
+        self.assertIn("only in this folder: 1 file", self.save(folder))
+
+    def test_an_older_copy_of_a_branch_at_the_push_address(self):  # [WS-24]
+        folder = self.branch_with_a_commit()
+        self.git(self.root, "clone", "-q", "--bare", "team/app.git", "fork.git")
+        (folder / "new.txt").write_text("x", encoding="utf-8")
+        self.commit(folder, "new", self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        env, two = self.other()
+        self.git(two, "remote", "set-url", "--push", "origin", str(self.root / "fork.git"), env=env)
+        self.work(env, two, "take", "work/x", "--words", "go", "--confirm-first")
+        self.assertTrue((two.parent / "app-x/new.txt").exists())
+
+    def test_a_refused_new_branch_moves_nothing(self):  # [WS-25]
+        folder = self.branch_with_a_commit("work/far")
+        self.server("update-ref", "-d", "refs/work/work/far")
+        env, two = self.other()
+        self.git(two, "branch", "-q", "--no-track", "work/far", "main", env=env)
+        self.assertIn("exists", self.work(env, two, "take", "work/far", "--new", "--confirm-first", code=3))
+        self.assertEqual(self.git(two, "rev-parse", "main", env=env), self.git(two, "rev-parse", "work/far", env=env))
+        self.assertTrue(folder.exists())
+
+
+class ThirdReview(WithClones):
+    """Faults that a third review found."""
+
+    def test_saved_commits_stay_named_until_a_branch_of_the_server_has_them(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "c1.txt").write_text("x", encoding="utf-8")
+        self.commit(folder, "c1", self.mac)
+        self.push_files(folder)
+        files = self.files_of()
+        self.work(self.mac, folder, "save", "--state", "handed-over", "--words", "go")
+        self.assertEqual(files, self.files_of())
+        env, two = self.other()
+        self.work(env, two, "take", "work/x")
+        self.assertTrue((two.parent / "app-x/c1.txt").exists())
+        self.git(two.parent / "app-x", "push", "-q", "origin", "work/x", env=env)
+        self.assertNotIn(files, self.save(two.parent / "app-x", env=env))
+        self.assertEqual("", self.files_of())
+
+    def test_a_save_without_a_folder_keeps_the_files(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        files = self.files_of()
+        self.git(folder, "stash", "-q", "-u", env=self.mac)
+        self.git(folder, "switch", "-q", "--detach", env=self.mac)
+        self.work(self.mac, self.one, "save", "--branch", "work/x", "--state", "handed-over", "--words", "go")
+        self.assertEqual(files, self.files_of())
+
+    def rebasing(self):
+        folder = self.branch_with_a_commit()
+        (folder / "a.txt").write_text("mine", encoding="utf-8")
+        self.commit(folder, "mine", self.mac)
+        (self.one / "a.txt").write_text("other", encoding="utf-8")
+        self.commit(self.one, "other", self.mac)
+        subprocess.run(["git", "rebase", "main"], cwd=folder, env=self.mac, capture_output=True)
+        return folder
+
+    def test_a_branch_in_the_middle_of_a_rebase_can_be_taken_again(self):  # [WS-21]
+        folder = self.rebasing()
+        self.work(self.mac, folder, "save", "--state", "paused")
+        self.assertRegex(self.work(self.mac, self.one, "start"), "app-x, here.*not finished")
+        self.assertIn("app-x", self.work(self.mac, self.one, "take", "work/x", "--words", "continue"))
+        self.assertTrue((folder / ".git").exists())
+
+    def test_files_are_not_saved_in_the_middle_of_a_merge(self):  # [WS-40]
+        folder = self.branch_with_a_commit()
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "more", env=self.mac)
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "other", env=self.mac)
+        self.git(folder, "merge", "-q", "--no-commit", "main", env=self.mac)
+        self.assertIn("not finished", self.work(self.mac, folder, "save", "--files", code=3))
+
+    def test_a_submodule_that_was_removed_does_not_stop_the_save_of_files(self):  # [WS-43]
+        folder, _ = self.outer()
+        self.git(folder, "rm", "-q", "-f", "sub", env=self.mac)
+        self.git(folder, "commit", "-qm", "no sub", env=self.mac)
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        text, _ = self.push_files(folder)
+        self.assertRegex(text, "not in use.*sub")
+
+    def test_work_that_landed_is_done_from_a_clone_that_never_had_it(self):  # [WS-14]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.save(folder, "--state", "paused")
+        self.server("branch", "-D", "work/x")
+        env, two = self.other()
+        done = ("save", "--state", "done", "--branch", "work/x")
+        self.work(env, two, *done, code=3)
+        self.work(env, two, *done, "--words", "it has landed")
+        self.assertIn("State", self.work(env, two, "show", "work/x"))
+        self.assertIn("1 file", self.work(env, two, "show", "work/x"))
+
+    def test_the_files_that_differ_are_named(self):  # [WS-28]
+        folder = self.branch_with_a_commit()
+        for name in ("same.txt", "newer.txt", "gone.txt"):
+            (folder / name).write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "newer.txt").write_text("y", encoding="utf-8")
+        (folder / "gone.txt").unlink()
+        text = self.work(self.mac, folder, "take", "work/x", "--words", "go")
+        self.assertRegex(text, "gone.txt, newer.txt")
+        self.assertNotIn("same.txt", text)
+        self.assertNotIn("git diff", text)
+
+    def test_done_does_not_ask_for_a_push(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        self.server("branch", "-D", "work/x")
+        text = self.work(self.mac, folder, "save", "--state", "done")
+        self.assertIn("1 commit", text)
+        self.assertNotIn("Commit and push", text)
+
+    def test_a_submodule_at_a_tag_is_no_work_that_is_only_here(self):  # [WS-47]
+        folder, sub = self.outer()
+        self.git(sub, "switch", "-q", "--detach", env=self.mac)
+        self.git(sub, "commit", "-q", "--allow-empty", "-m", "v1", env=self.mac)
+        self.git(sub, "tag", "v1", env=self.mac)
+        self.git(sub, "push", "-q", "origin", "v1", env=self.mac)
+        self.git(folder, "add", "sub", env=self.mac)
+        self.git(folder, "commit", "-qm", "v1", env=self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.assertNotIn("only in this folder", self.save(folder))
+
+    def test_a_repository_in_the_index_without_gitmodules(self):  # [WS-43]
+        folder = self.branch_with_a_commit()
+        self.git(folder, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},lib", env=self.mac)
+        self.git(folder, "commit", "-qm", "lib", env=self.mac)
+        self.assertIn(".gitmodules", self.work(self.mac, folder, "save", "--files", code=3))
+
+    def test_a_branch_that_the_server_does_not_have_any_more_is_said(self):  # [WS-26, WS-28]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("v1", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "loose.txt").write_text("v2", encoding="utf-8")
+        self.commit(folder, "v2", self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.server("update-ref", "refs/pull/1/head", "refs/heads/work/x")
+        self.server("branch", "-D", "work/x")
+        self.git(folder, "fetch", "-q", "--prune", env=self.mac)
+        self.assertIn("only in this folder: 1 commit", self.save(folder, "--state", "paused"))
+        env, two = self.other()
+        self.assertIn("server has no branch", self.work(env, two, "start"))
+        text = self.work(env, two, "take", "work/x", "--words", "more work")
+        self.assertIn("server has no branch", text)
+        self.assertIn("1 commit", text)
+
+    def test_the_commits_that_wait_in_a_rebase_are_only_here(self):  # [WS-47, WS-48]
+        folder = self.rebasing()
+        text = self.work(self.mac, folder, "save", "--state", "paused")
+        self.assertRegex(text, r"only in this folder: 1 file and 3 commits")
+        self.assertIn("not finished", text)
+
+    def test_saved_files_stay_named_in_a_rebase(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "a.txt").write_text("mine", encoding="utf-8")
+        self.commit(folder, "mine", self.mac)
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "loose.txt").unlink()
+        (self.one / "a.txt").write_text("other", encoding="utf-8")
+        self.commit(self.one, "other", self.mac)
+        subprocess.run(["git", "rebase", "main"], cwd=folder, env=self.mac, capture_output=True)
+        self.save(folder)
+        self.assertNotEqual("", self.files_of())
+
+    def test_an_older_version_that_the_branch_has_replaced_is_not_named(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("v1", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "loose.txt").write_text("v2", encoding="utf-8")
+        self.commit(folder, "v2", self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        (folder / "loose.txt").write_text("v3", encoding="utf-8")
+        self.assertIn("only in this folder: 1 file", self.save(folder))
+        self.assertEqual("", self.files_of())
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "go")
+        self.assertEqual("v2", (two.parent / "app-x/loose.txt").read_text(encoding="utf-8"))
+
+    def test_commits_of_a_branch_without_a_folder_are_only_here(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "not pushed", env=self.mac)
+        self.git(folder, "switch", "-q", "--detach", env=self.mac)
+        self.assertRegex(self.work(self.mac, self.one, "save", "--branch", "work/x", "--state", "paused"), "only in this clone: 1 commit")
+        env, two = self.other()
+        self.assertIn("1 commit", self.work(env, two, "start"))
+
+    def test_saved_files_and_two_remotes_without_origin(self):  # [WS-11]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        env, two = self.other()
+        self.git(two, "remote", "rename", "origin", "upstream", env=env)
+        self.git(two, "remote", "add", "another", str(self.root / "team/plans.git"), env=env)
+        self.work(env, two, "take", "work/x", "--words", "go")
+        self.work(env, two.parent / "app-x", "check")
+
+    def test_files_that_were_committed_here_stay_named_until_they_are_pushed(self):  # [WS-49]
+        folder = self.branch_with_a_commit()
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        self.commit(folder, "loose", self.mac)
+        self.save(folder)
+        self.assertNotEqual("", self.files_of())
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.save(folder)
+        self.assertEqual("", self.files_of())
+
+    def test_a_renamed_branch_has_its_commits_only_here(self):  # [WS-47]
+        folder = self.branch_with_a_commit()
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "not pushed", env=self.mac)
+        self.push_files(folder)
+        self.git(folder, "branch", "-m", "work/new", env=self.mac)
+        self.assertIn("only in this folder: 1 commit", self.save(folder))
+
+
+
+class Cleaning(WithClones):
     def test_a_finished_worktree_goes_only_with_apply_and_its_branch_stays(self):  # [WS-31, WS-33, WS-34]
         folder = self.new()
         (folder / "node_modules").mkdir()
         (folder / "node_modules/x.js").write_text("x", encoding="utf-8")
-        self.assertRegex(self.clean("--apply"), r"app-x.*active")
+        self.assertRegex(self.clean("--apply"), r"app-x.*working")
         self.done()
         self.assertRegex(self.clean(), r"can go")
         self.assertTrue(folder.exists())
@@ -1049,7 +1711,7 @@ class Cleaning(WithSessions):
         def stays():
             self.assertRegex(self.clean("--apply"), r"submodule sub")
             self.assertTrue(folder.exists())
-            self.assertIn("sub", self.work(self.mac, folder, "safety-copy", "x", code=3))
+            self.assertIn("sub", self.work(self.mac, folder, "save", "--files", code=3))
 
         self.done()
         (sub / "new.txt").write_text("x", encoding="utf-8")
@@ -1060,12 +1722,12 @@ class Cleaning(WithSessions):
         self.git(sub, "switch", "-qc", "inner", env=self.mac)
         self.git(sub, "switch", "-q", "--detach", recorded, env=self.mac)
         stays()
-        text = self.work(self.mac, sub, "safety-copy", "inner")
+        self.assertIn("no branch", self.work(self.mac, sub, "save", "--files", code=3))
         self.git(sub, "switch", "-q", "inner", env=self.mac)
-        text = self.work(self.mac, sub, "safety-copy", "inner")
-        self.work(self.mac, sub, "safety-copy", "inner", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
+        text = self.work(self.mac, sub, "save", "--files")
+        self.work(self.mac, sub, "save", self.note(), "--confirm-first", "--files", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
         self.git(sub, "switch", "-q", "--detach", recorded, env=self.mac)
-        self.work(self.mac, folder, "safety-copy", "x")
+        self.work(self.mac, folder, "save", "--files")
         self.clean("--apply")
         self.assertFalse(folder.exists())
 
@@ -1096,7 +1758,7 @@ class Cleaning(WithSessions):
         self.git(sub, "commit", "-q", "--amend", "-m", "second", env=self.mac)
         self.git(sub, "push", "-q", "origin", "inner", env=self.mac)
         self.git(sub, "switch", "-q", "--detach", recorded, env=self.mac)
-        self.work(self.mac, folder, "safety-copy", "x")
+        self.work(self.mac, folder, "save", "--files")
         self.done()
         self.clean("--apply")
         self.assertFalse(folder.exists())
@@ -1110,7 +1772,7 @@ class Cleaning(WithSessions):
         self.git(sub, "switch", "-qc", "inner", env=self.mac)
         (sub / "p.txt").write_text("only here", encoding="utf-8")
         self.commit(sub, "inner", self.mac)
-        self.git(sub, "update-ref", "refs/archive/ann/2026-01-01/x", "HEAD", env=self.mac)
+        self.git(sub, "update-ref", "refs/work/x", "HEAD", env=self.mac)
         self.git(folder, "submodule", "update", "-q", env=self.mac)
         self.done()
         self.assertRegex(self.clean("--apply"), "submodule sub")
@@ -1142,7 +1804,7 @@ class Cleaning(WithSessions):
         folder = self.new()
         self.git(folder, "sparse-checkout", "set", "--no-cone", "/a.txt", env=self.mac)
         self.assertFalse((folder / "far").exists())
-        self.assertNotIn("far", self.work(self.mac, folder, "safety-copy", "x"))
+        self.assertNotIn("far", self.work(self.mac, folder, "save", "--files"))
         self.done()
         self.clean("--apply")
         self.assertFalse(folder.exists())
@@ -1157,7 +1819,7 @@ class Cleaning(WithSessions):
         (folder / "x.nb").write_text("code\noutput\n", encoding="utf-8")
         self.commit(folder, "nb", self.mac)
         self.assertEqual("", self.git(folder, "status", "--porcelain", env=self.mac))
-        self.assertIn("x.nb", self.work(self.mac, folder, "safety-copy", "x"))
+        self.assertIn("x.nb", self.work(self.mac, folder, "save", "--files"))
         self.done()
         self.assertRegex(self.clean("--apply"), "x.nb")
         self.assertTrue(folder.exists())
@@ -1170,9 +1832,10 @@ class Cleaning(WithSessions):
         self.git(self.one, "config", "filter.strip.clean", "sed /output/d", env=self.mac)
         folder = self.new()
         (folder / "x.nb").write_text("code\noutput\n", encoding="utf-8")
-        text = self.work(self.mac, folder, "safety-copy", "x")
-        self.assertRegex(text, r"(?s)does not have these parts:\s+x.nb")
-        self.work(self.mac, folder, "safety-copy", "x", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
+        text = self.work(self.mac, folder, "save", "--files")
+        self.assertRegex(text, r"(?s)do not have these parts:\s+x.nb")
+        self.work(self.mac, folder, "save", "--files", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
+        self.assertIn("only in this folder: 1 file", self.save(folder, text="later"))
         self.done()
         self.assertRegex(self.clean("--apply"), "x.nb")
         self.assertTrue(folder.exists())
@@ -1312,8 +1975,8 @@ class Cleaning(WithSessions):
         (folder / "a.txt").write_text("staged\n", encoding="utf-8")
         self.git(folder, "add", ".", env=self.mac)
         (folder / "a.txt").write_text("later\n", encoding="utf-8")
-        text = self.work(self.mac, folder, "safety-copy", "x")
-        self.work(self.mac, folder, "safety-copy", "x", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
+        text = self.work(self.mac, folder, "save", "--files")
+        self.work(self.mac, folder, "save", "--files", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
         self.done()
         self.assertIn("a.txt", self.clean("--apply"))
         self.assertTrue(folder.exists())
@@ -1325,7 +1988,7 @@ class Cleaning(WithSessions):
         self.commit(self.one, "link", self.mac)
         self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
         folder = self.one / ".worktrees/x"
-        self.work(self.mac, self.one, "new", "a", "--branch", "work/x", "--folder", folder, "--run", self.run_name)
+        self.new("a", "work/x", "--folder", folder)
         self.done()
         self.clean("--apply")
         self.assertFalse(folder.exists())
@@ -1348,7 +2011,7 @@ class Cleaning(WithSessions):
         folder = self.new()
         moved = folder.with_name("moved")
         self.git(self.one, "worktree", "move", str(folder), str(moved), env=self.mac)
-        self.assertRegex(self.work(self.mac, self.one, "show"), "moved, here")
+        self.assertRegex(self.work(self.mac, self.one, "start"), "moved, here")
         self.done()
         self.clean("--apply")
         self.assertFalse(moved.exists())
@@ -1373,8 +2036,8 @@ class Cleaning(WithSessions):
     def test_a_folder_with_a_safety_copy_can_go(self):  # [WS-32]
         folder = self.new()
         (folder / "new.txt").write_text("x", encoding="utf-8")
-        text = self.work(self.mac, folder, "safety-copy", "x")
-        self.work(self.mac, folder, "safety-copy", "x", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
+        text = self.work(self.mac, folder, "save", "--files")
+        self.work(self.mac, folder, "save", "--files", "--push", re.search(r"--push ([0-9a-f]+)", text)[1])
         self.done()
         (folder / "new.txt").write_text("y", encoding="utf-8")
         self.clean("--apply")
@@ -1429,21 +2092,21 @@ class Cleaning(WithSessions):
     def test_a_submodule_that_left_the_index_is_not_lost(self):  # [WS-32, WS-43]
         folder = self.own_submodule()
         self.git(folder, "rm", "-q", "--cached", "sub", env=self.mac)
-        self.assertRegex(self.work(self.mac, folder, "safety-copy", "x", code=3), "sub")
+        self.assertRegex(self.work(self.mac, folder, "save", "--files", code=3), "sub")
         self.done()
         self.assertRegex(self.clean("--apply"), "stays")
         self.assertTrue((folder / "sub/loose.txt").exists())
 
     def test_a_safety_copy_refuses_a_filled_submodule_that_is_not_in_use(self):  # [WS-43]
-        self.assertRegex(self.work(self.mac, self.own_submodule(), "safety-copy", "x", code=3), "sub")
+        self.assertRegex(self.work(self.mac, self.own_submodule(), "save", "--files", code=3), "sub")
 
     def test_a_new_submodule_is_saved_when_its_server_has_it(self):  # [WS-40, WS-43]
         self.fill_plans()
         folder = self.new()
         self.git(folder, "submodule", "add", "-q", str(self.root / "team/plans.git"), "lib", env=self.mac)
-        self.assertRegex(self.work(self.mac, folder, "safety-copy", "x"), r"A\s+lib")
+        self.assertRegex(self.work(self.mac, folder, "save", "--files"), r"A\s+lib")
         (folder / "lib/loose.txt").write_text("x", encoding="utf-8")
-        self.assertIn("lib", self.work(self.mac, folder, "safety-copy", "x", code=3))
+        self.assertIn("lib", self.work(self.mac, folder, "save", "--files", code=3))
 
     def test_a_submodule_that_git_ignores_is_saved_with_its_commit(self):  # [WS-40]
         self.fill_plans()
@@ -1454,9 +2117,9 @@ class Cleaning(WithSessions):
         sub = folder / "sub"
         self.git(sub, "commit", "-q", "--allow-empty", "-m", "newer", env=self.mac)
         self.git(sub, "push", "-q", "origin", "HEAD:main", env=self.mac)
-        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "safety-copy", "x"))[1]
-        ref = re.search(r"refs/archive/\S+", self.work(self.mac, folder, "safety-copy", "x", "--push", listed))[0]
-        self.assertEqual(self.git(sub, "rev-parse", "HEAD", env=self.mac), self.git(folder, "rev-parse", f"{ref}:sub", env=self.mac))
+        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "save", "--files"))[1]
+        self.work(self.mac, folder, "save", "--files", "--push", listed)
+        self.assertEqual(self.git(sub, "rev-parse", "HEAD", env=self.mac), self.server("rev-parse", f"{self.files_of()}:sub"))
 
     def test_a_folder_that_git_still_knows_keeps_its_record(self):  # [WS-31]
         folder = self.new()
@@ -1465,7 +2128,7 @@ class Cleaning(WithSessions):
         text = self.clean("--apply")
         self.assertIn("worktree remove", text)
         (self.root / "away").rename(folder)
-        self.assertIn("here", self.work(self.mac, self.one, "show"))
+        self.assertIn("app-x, here", self.work(self.mac, self.one, "show", "work/x"))
         shutil.rmtree(folder)
         self.git(self.one, "worktree", "remove", str(folder), env=self.mac)
         self.clean("--apply")
@@ -1551,8 +2214,8 @@ class Cleaning(WithSessions):
         tree = bare.parent / "tree"
         (tree / "node_modules").mkdir()
         (tree / "node_modules/f").write_text("x", encoding="utf-8")
-        self.work(self.mac, self.one, "adopt", "a", tree, "--run", self.run_name)
-        self.done()
+        self.save(tree)
+        self.work(self.mac, tree, "save", "--state", "done")
         self.assertIn("can go", self.clean())
 
     def test_a_link_through_the_folder_keeps_it(self):  # [WS-32]
@@ -1581,7 +2244,7 @@ class Cleaning(WithSessions):
         self.git(folder, "add", ".", env=self.mac)
         self.git(folder, "update-index", "--skip-worktree", "out/f", "out/new", env=self.mac)
         shutil.rmtree(folder / "out")
-        listed = self.work(self.mac, folder, "safety-copy", "x")
+        listed = self.work(self.mac, folder, "save", "--files")
         for line in (r"M\s+out/f", r"A\s+out/new", r"D\s+out/g"):
             self.assertRegex(listed, line)
         self.assertIn("removed", self.saved(folder))
@@ -1643,12 +2306,6 @@ class Cleaning(WithSessions):
         self.git(folder, "init", "-q", "--bare", "node_modules/store.git", env=self.mac)
         self.done()
         self.assertIn("a repository in", self.clean("--apply"))
-
-    def saved(self, folder):
-        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "safety-copy", "x"))[1]
-        self.work(self.mac, folder, "safety-copy", "x", "--push", listed)
-        self.done()
-        return self.clean("--apply")
 
     def test_line_ends_that_git_would_change_keep_the_folder(self):  # [WS-32]
         folder = self.new()
@@ -1721,20 +2378,44 @@ class Cleaning(WithSessions):
         self.assertTrue(folder.exists())
 
     def test_a_main_checkout_never_goes(self):  # [WS-32]
-        self.work(self.mac, self.one, "adopt", "a", self.one, "--run", self.run_name)
-        self.done()
-        self.assertRegex(self.clean("--apply"), r"main checkout")
+        self.save(self.one, "--state", "done")
+        self.clean("--apply")
         self.assertTrue(self.one.exists())
 
-    def test_nothing_goes_when_the_state_cannot_be_read_or_does_not_know_the_session(self):  # [WS-32]
+    def test_nothing_goes_when_the_note_cannot_be_read_or_is_not_there(self):  # [WS-31, WS-32]
         folder = self.new()
-        self.done()
+        self.save(folder)
         (self.root / "team/app.git").rename(self.root / "team/away.git")
         self.assertRegex(self.clean("--apply"), r"cannot be read")
         (self.root / "team/away.git").rename(self.root / "team/app.git")
-        self.server("update-ref", "-d", "refs/work/ann/app/main")
-        self.begin(self.mac, self.one)
-        self.assertRegex(self.clean("--apply"), r"not in the state")
+        self.server("update-ref", "-d", "refs/work/work/x")
+        self.assertRegex(self.clean("--apply"), r"no note")
+        self.assertTrue(folder.exists())
+
+    def test_a_server_that_fails_keeps_every_folder(self):  # [WS-32]
+        folders = [self.new("a", "work/x"), self.new("a", "work/y")]
+        self.done()
+        (self.root / "team/app.git").rename(self.root / "team/away.git")
+        self.assertEqual(2, self.clean("--apply").count("cannot be read"))
+        self.assertEqual([True, True], [one.exists() for one in folders])
+
+    def test_a_first_note_with_files_counts_as_saved_files(self):  # [WS-32, WS-42]
+        self.git(self.one, "worktree", "add", "-q", "-b", "work/hand", "../by-hand", env=self.mac)
+        folder = self.one.parent / "by-hand"
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        listed = re.search(r"--push ([0-9a-f]+)", self.work(self.mac, folder, "save", "--files"))[1]
+        self.save(folder, "--files", "--push", listed)
+        self.work(self.mac, folder, "save", "--state", "done")
+        self.clean("--apply")
+        self.assertFalse(folder.exists())
+
+    def test_the_note_of_the_branch_that_is_there_now_counts(self):  # [WS-31]
+        folder = self.new()
+        self.done()
+        self.git(folder, "switch", "-qc", "work/next", env=self.mac)
+        self.assertRegex(self.clean("--apply"), r"app-x.*work/next")
+        self.git(folder, "switch", "-q", "--detach", env=self.mac)
+        self.assertRegex(self.clean("--apply"), r"app-x.*no branch")
         self.assertTrue(folder.exists())
 
     def test_the_user_can_switch_on_automatic_clean_up_and_a_project_cannot(self):  # [WS-33]
@@ -1742,26 +2423,22 @@ class Cleaning(WithSessions):
         self.done()
         self.settings(autoclean=True)
         self.git(self.one, "config", "work.autoclean", "true", env=self.mac)
-        self.work(self.mac, self.one, "save", "b", self.note(), "--run", self.run_name)
+        self.save(self.one)
         self.assertTrue(folder.exists())
         self.git(self.one, "config", "--global", "work.autoclean", "true", env=self.mac)
-        self.work(self.mac, self.one, "save", "b", self.note(), "--run", self.run_name)
+        self.save(self.one)
         self.assertFalse(folder.exists())
 
 
-class SafetyCopy(Case):
-    def setUp(self):
-        super().setUp()
-        self.mac = self.person("mac", "ann")
-        self.one = self.clone("mac", self.mac)
-
-    def push(self, *more, code=0, name="topic"):
-        listed = self.work(self.mac, self.one, "safety-copy", name, *more)
-        return self.work(self.mac, self.one, "safety-copy", name, *more, "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=code)
+class SavedFiles(WithClones):
+    def push(self, *more, code=0):
+        listed = self.work(self.mac, self.one, "save", "--files", *more)
+        return self.save(self.one, "--files", *more, "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=code)
 
     def published(self):
-        listed = self.git(self.one, "ls-remote", "origin", "refs/archive/*", env=self.mac)
-        return listed.split()[1] if listed else ""
+        """The commit with the saved files that the server has, or an empty text."""
+        listed = self.server("for-each-ref", "--format=%(refname)", "refs/work")
+        return self.files_of(listed.splitlines()[0][len("refs/work/"):]) if listed else ""
 
     def test_the_list_hides_nothing_that_is_published(self):  # [WS-41]
         mac, one = self.mac, self.one
@@ -1771,13 +2448,13 @@ class SafetyCopy(Case):
         (one / "secret.txt").write_text("s", encoding="utf-8")
         self.git(one, "add", "secret.txt", env=mac)
         self.git(one, "commit", "-qm", "first\n\ntoken=abc123", env=mac)
-        text = self.work(mac, one, "safety-copy", "x")
+        text = self.work(mac, one, "save", "--files")
         self.assertIn("secret.txt", text)
         self.assertIn("token=abc123", text)
         real = self.git(one, "rev-parse", "HEAD", env=mac)
         harmless = self.git(one, "commit-tree", "origin/main^{tree}", "-m", "harmless", env=mac)
         self.git(one, "replace", real, harmless, env=mac)
-        text = self.work(mac, one, "safety-copy", "x")
+        text = self.work(mac, one, "save", "--files")
         self.assertNotIn("harmless", text)
         self.assertIn("secret.txt", text)
 
@@ -1794,36 +2471,39 @@ class SafetyCopy(Case):
             return [self.git(self.one, *args, env=self.mac) for args in (("status", "--porcelain"), ("diff", "--cached"), ("rev-parse", "HEAD"))]
 
         before = look()
-        text = self.work(self.mac, self.one, "safety-copy", "topic")
+        text = self.work(self.mac, self.one, "save", "--files")
         for name in ("a.txt", "ünï code.txt", "notes/forced.md"):
             self.assertIn(name, text)
         self.assertEqual("", self.published())
         self.push()
         ref = self.published()
-        self.assertRegex(ref, r"^refs/archive/ann/\d{4}-\d\d-\d\d/topic$")
+        self.assertRegex(ref, r"^[0-9a-f]{40}$")
         for name, content in (("a.txt", "later"), ("ünï code.txt", "new"), ("notes/forced.md", "forced")):
             self.assertEqual(content, self.server("show", f"{ref}:{name}"))
         self.assertEqual(before, look())
-        self.assertIn("exists", self.push(code=3))
+        (self.one / "a.txt").write_text("still later\n", encoding="utf-8")
+        self.push()
+        self.assertNotEqual(ref, self.published())
+        self.assertIn(ref, self.server("rev-list", "refs/work/main"))
 
     def test_what_changed_after_the_list_is_not_published(self):  # [WS-41]
-        listed = self.work(self.mac, self.one, "safety-copy", "topic")
+        listed = self.work(self.mac, self.one, "save", "--files")
         (self.one / ".env").write_text("secret", encoding="utf-8")
-        self.work(self.mac, self.one, "safety-copy", "topic", "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=3)
+        self.work(self.mac, self.one, "save", self.note(), "--confirm-first", "--files", "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=3)
         self.assertEqual("", self.published())
 
     def test_a_file_that_is_left_out_is_not_published(self):  # [WS-41]
         (self.one / "secret.txt").write_text("secret", encoding="utf-8")
         self.git(self.one, "add", "secret.txt", env=self.mac)
-        self.work(self.mac, self.one, "safety-copy", "topic", "--leave-out", "secrets.txt", code=3)
-        self.work(self.mac, self.one, "safety-copy", "topic", "--leave-out", "Secret.txt", code=3)
+        self.work(self.mac, self.one, "save", "--files", "--leave-out", "secrets.txt", code=3)
+        self.work(self.mac, self.one, "save", "--files", "--leave-out", "Secret.txt", code=3)
         (self.one / "secrets").mkdir()
         (self.one / "secrets/key").write_text("secret", encoding="utf-8")
         self.git(self.one, "add", "secrets/key", env=self.mac)
         self.push("--leave-out", "secret.txt", "--leave-out", "secrets")
         self.assertNotIn("secret", self.server("ls-tree", "-r", "--name-only", self.published()))
         self.commit(self.one, "with secrets", self.mac)
-        self.assertIn("commit", self.work(self.mac, self.one, "safety-copy", "two", "--leave-out", "secrets", code=3))
+        self.assertIn("commit", self.work(self.mac, self.one, "save", "--files", "--leave-out", "secrets", code=3))
 
     def test_the_list_is_about_the_server_that_gets_the_copy(self):  # [WS-41]
         self.git(self.root, "init", "-q", "--bare", "private.git")
@@ -1832,27 +2512,27 @@ class SafetyCopy(Case):
         (self.one / "key.txt").write_text("secret", encoding="utf-8")
         self.commit(self.one, "key", self.mac)
         self.git(self.one, "push", "-q", "private", "topic", env=self.mac)
-        text = self.work(self.mac, self.one, "safety-copy", "topic")
+        text = self.work(self.mac, self.one, "save", "--files")
         self.assertIn("key.txt", text)
         self.assertIn(str(self.root / "team/app.git"), text)
         self.git(self.one, "push", "-q", "origin", "topic", env=self.mac)
-        self.assertNotIn("key.txt", self.work(self.mac, self.one, "safety-copy", "topic"))
+        self.assertNotIn("key.txt", self.work(self.mac, self.one, "save", "--files"))
         self.server("branch", "-D", "topic")
-        self.assertIn("key.txt", self.work(self.mac, self.one, "safety-copy", "topic"))
+        self.assertIn("key.txt", self.work(self.mac, self.one, "save", "--files"))
 
     def test_another_server_or_a_lost_branch_after_the_list_is_refused(self):  # [WS-45]
         def name():
-            return re.search(r"--push ([0-9a-f]+)", self.work(self.mac, self.one, "safety-copy", "topic"))[1]
+            return re.search(r"--push ([0-9a-f]+)", self.work(self.mac, self.one, "save", "--files"))[1]
         self.git(self.one, "switch", "-qc", "topic", env=self.mac)
         self.commit_empty("on a branch")
         self.git(self.one, "push", "-q", "origin", "topic", env=self.mac)
         listed = name()
         self.server("branch", "-D", "topic")
-        self.work(self.mac, self.one, "safety-copy", "topic", "--push", listed, code=3)
+        self.work(self.mac, self.one, "save", self.note(), "--confirm-first", "--files", "--push", listed, code=3)
         listed = name()
         self.git(self.root, "clone", "-q", "--bare", "team/app.git", "other.git")
         self.git(self.one, "remote", "set-url", "--push", "origin", str(self.root / "other.git"), env=self.mac)
-        self.work(self.mac, self.one, "safety-copy", "topic", "--push", listed, code=3)
+        self.work(self.mac, self.one, "save", self.note(), "--confirm-first", "--files", "--push", listed, code=3)
 
     def commit_empty(self, message):
         self.git(self.one, "commit", "-q", "--allow-empty", "-m", message, env=self.mac)
@@ -1864,7 +2544,7 @@ class SafetyCopy(Case):
         self.commit(two, "b", other)
         self.git(two, "push", "-q", "origin", "main", env=other)
         (self.one / "c.txt").write_text("c", encoding="utf-8")
-        text = self.work(self.mac, self.one, "safety-copy", "topic")
+        text = self.work(self.mac, self.one, "save", "--files")
         self.assertNotIn("a.txt", text)
         self.assertNotIn("b.txt", text)
 
@@ -1876,20 +2556,20 @@ class SafetyCopy(Case):
         self.commit(self.one, "sub", self.mac)
         self.git(self.one / "sub", "switch", "-qc", "inner", env=self.mac)
         self.git(self.one / "sub", "commit", "-q", "--allow-empty", "-m", "inner", env=self.mac)
-        sub = self.work(self.mac, self.one / "sub", "safety-copy", "inner")
-        self.work(self.mac, self.one / "sub", "safety-copy", "inner", "--push", re.search(r"--push ([0-9a-f]+)", sub)[1])
+        sub = self.work(self.mac, self.one / "sub", "save", "--files")
+        self.work(self.mac, self.one / "sub", "save", self.note(), "--confirm-first", "--files", "--push", re.search(r"--push ([0-9a-f]+)", sub)[1])
         self.git(self.one, "config", "push.recurseSubmodules", "on-demand", env=self.mac)
         self.git(self.one, "config", "push.default", "current", env=self.mac)
         self.push()
         self.assertEqual("", self.server("branch", "--list", "inner", of="plans"))
 
     def test_a_new_commit_after_the_list_is_not_published(self):  # [WS-41]
-        listed = self.work(self.mac, self.one, "safety-copy", "topic")
+        listed = self.work(self.mac, self.one, "save", "--files")
         (self.one / "key").write_text("secret", encoding="utf-8")
         self.commit(self.one, "key", self.mac)
         self.git(self.one, "rm", "-q", "key", env=self.mac)
         self.git(self.one, "commit", "-qm", "no key", env=self.mac)
-        self.work(self.mac, self.one, "safety-copy", "topic", "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=3)
+        self.work(self.mac, self.one, "save", self.note(), "--confirm-first", "--files", "--push", re.search(r"--push ([0-9a-f]+)", listed)[1], code=3)
         self.assertEqual("", self.published())
 
     @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this account may read everything")
@@ -1898,7 +2578,7 @@ class SafetyCopy(Case):
         (self.one / "closed/f.txt").write_text("x", encoding="utf-8")
         (self.one / "closed").chmod(0)
         try:
-            self.assertIn("closed", self.work(self.mac, self.one, "safety-copy", "topic", code=3))
+            self.assertIn("closed", self.work(self.mac, self.one, "save", "--files", code=3))
         finally:
             (self.one / "closed").chmod(0o755)
 
@@ -1908,7 +2588,7 @@ class SafetyCopy(Case):
         (self.one / "w.txt").write_bytes(b"a\r\nb\r\n")
         self.push()
         empty = self.clone("empty", self.mac, of="plans")
-        self.assertIn("no commit", self.work(self.mac, empty, "safety-copy", "x", code=3))
+        self.assertIn("no commit", self.work(self.mac, empty, "save", "--files", code=3))
 
     def test_files_that_git_hides_are_saved_and_nested_repositories_refused(self):  # [WS-40]
         self.git(self.one, "update-index", "--assume-unchanged", "a.txt", env=self.mac)
@@ -1919,7 +2599,7 @@ class SafetyCopy(Case):
         self.git(self.one / "inner", "init", "-q", env=self.mac)
         (self.one / "inner/f.txt").write_text("x", encoding="utf-8")
         self.commit(self.one / "inner", "x", self.mac)
-        self.assertIn("inner", self.work(self.mac, self.one, "safety-copy", "two", code=3))
+        self.assertIn("inner", self.work(self.mac, self.one, "save", "--files", code=3))
 
     def test_only_the_copy_is_published(self):
         self.git(self.one, "config", "push.followTags", "true", env=self.mac)
@@ -1928,21 +2608,12 @@ class SafetyCopy(Case):
         self.git(self.one, "tag", "-a", "private", "-m", "x", env=self.mac)
         self.push()
         self.assertEqual("", self.server("tag"))
-        self.work(self.mac, self.one, "safety-copy", "my topic", code=3)
+        self.assertEqual("", self.server("for-each-ref", "refs/heads/private"))
 
 
 class Pieces(unittest.TestCase):
     def test_no_command_of_git_sees_a_replaced_commit(self):  # [WS-32, WS-41]
         self.assertEqual("1", work.environment()["GIT_NO_REPLACE_OBJECTS"])
-
-    def test_a_repository_beside_origin(self):  # [WS-11]
-        for origin, beside in {
-            "git@github.com:team/app.git": "git@github.com:team/plans.git",
-            "git@alias:team/app": "git@alias:team/plans",
-            "https://host/group/sub/app.git": "https://host/group/sub/plans.git",
-            r"C:\repos\team\app.git": r"C:\repos\team\plans.git",
-        }.items():
-            self.assertEqual(beside, work.beside(origin, "plans"))
 
     def test_the_name_of_a_repository_has_no_account_and_no_host(self):  # [WS-5]
         for url, name in {
@@ -2028,13 +2699,6 @@ class Pieces(unittest.TestCase):
         nothing = subprocess.CompletedProcess([], 1, b"", b"")
         with mock.patch.object(work.subprocess, "run", return_value=nothing), mock.patch.dict(os.environ, WORK_SESSIONS_PLACE=""):
             self.assertRaises(RuntimeError, work.machine)
-
-    def test_a_local_address_gives_no_name_of_an_account(self):  # [WS-5]
-        one, two = work.label("/Users/ann/app.git"), work.label("/Users/bob/app.git")
-        self.assertTrue(one.startswith("app~"))
-        self.assertNotIn("ann", one)
-        self.assertNotEqual(one, two)
-        self.assertEqual("team/app", work.label("git@host:Team/App.git"))
 
     def test_a_name_without_latin_letters(self):
         self.assertRegex(work.plain("\u0b9a\u0bc6\u0baf\u0bb2\u0bbf"), r"^[a-z0-9][a-z0-9-]+$")

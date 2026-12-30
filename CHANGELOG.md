@@ -10,8 +10,9 @@ Release tags use `vMAJOR.MINOR.PATCH` and should match `package.json`.
 
 ### Added
 
-- Add `work-sessions`, an independent skill to pause, resume, and hand over the work of agent
-  sessions across accounts, agents, and machines, and to clean up their worktrees and copies.
+- Add `work-sessions`, an independent skill to pause, resume, and hand over work on Git branches
+  across agent sessions, accounts, agents, and machines, and to clean up worktrees and copies.
+  Each branch has one short note on the project's Git server.
   It needs Git and Python 3.9 or later, installs with `gh skill install`, and is not part of
   the npm package. Unlike the `sarathi-*` command skills, it can start without being named.
 

@@ -1,26 +1,16 @@
 # Finish
 
-Do this when the work of a session is on the main branch, and again for the coordinator at the end.
+Do this when the work of a branch is on the main branch, or when the user gives it up. Git cannot tell this after a squash
+merge, so the note says it.
 
-1. **Save the notes once more.** They say what is on the main branch, with the commit, and what the user decided. Take out
-   steps that are done: a reader takes old next steps for open ones.
-2. **Set the session to done,** then run `work clean`.
-3. **Branches.** `clean` leaves them. Delete a merged branch here with `git branch -d <branch>`, which refuses if work would be
-   lost. For the branch on the server, follow the rules of the project. If it has none, ask the user.
-4. **Safety copies.** One may go when the main branch has all of its work. After a rebase, Git cannot tell this, so compare the
-   files:
-
-   ```bash
-   git fetch origin refs/archive/<owner>/<date>/<name>
-   git diff origin/<main branch>...FETCH_HEAD
-   git diff FETCH_HEAD origin/<main branch>
-   ```
-
-   The first shows what the copy added. The second must not take any of it away, unless a later change replaced it. Then
-   delete exactly the commit that you compared, after the user's yes. Never delete one of another person.
-
-   ```bash
-   git push --force-with-lease=refs/archive/<owner>/<date>/<name>:<full commit> origin :refs/archive/<owner>/<date>/<name>
-   ```
-
-5. **Other places** can still have worktrees of this work. `work show` names them. They go when `work clean --apply` runs there.
+1. **Set the note to done:** `work save --state done`. For a branch that is not in this folder, add `--branch <branch>`.
+   For a branch that this clone never had,
+   add also the user's words with `--words`. Tell the user first if files were saved with the note that are not on the main branch.
+2. **Clean up:** run `work clean` in another folder, such as the main checkout. A folder in which a program works stays,
+   and your own shell is a program. Other places can still have a worktree of this branch. It goes when `work clean --apply` runs
+   there.
+3. **The branch.** `clean` leaves it. Delete a merged branch here with `git branch -d <branch>`, which refuses if work
+   could be lost. After a squash merge it refuses too: compare the branch with the main branch, and use `-D` only after the user's yes. For the branch on the server, follow the rules of the project. If it has none, ask the user.
+4. **The note.** It can stay. If the user wants it deleted: `work forget <branch>` shows it, and says if files were saved with
+   it. After the user's yes, repeat it with the `--commit` that it prints. Never delete the note of another person without
+   the user's words.
