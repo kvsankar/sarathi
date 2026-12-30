@@ -40,6 +40,27 @@ jobs:
       - name: Inspect npm package
         run: npm pack --dry-run --json
 
+  work-sessions:
+    name: work-sessions, ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04 is the newest one that has Python 3.9.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        python: ["3.9", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Test the skill
+        run: python tests-python/test_work_sessions.py
+
   windows-install:
     name: Windows package and installer
     runs-on: windows-latest
