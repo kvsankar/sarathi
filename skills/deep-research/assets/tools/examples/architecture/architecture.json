@@ -1,0 +1,64 @@
+{
+  "table": "architecture.tsv",
+  "page": {
+    "file": "architecture.md",
+    "title": "Architecture diagram",
+    "description": "The weather station network as one diagram, from layers down to components.",
+    "order": 2,
+    "intro": "The diagram shows the [architecture](20-reports/architecture.md) at three depths. Zoom in to read more: a box first shows its name, then one line on what it does, then examples. Select a box to see all of it and a link to the section that explains it.\n\nThe views show the same boxes three ways. **Logical** groups them by layer. **Deployment** groups them by where they run. **Timing** colours them by how often they run. **Owner** colours them by who maintains them."
+  },
+  "depths": ["Layers", "Parts", "Components"],
+  "limits": {"label_words": 4, "line_words": 25, "examples": 4},
+  "groups": [
+    {"id": "station", "role": "stack"},
+    {"id": "service", "role": "loop"},
+    {"id": "concerns", "role": "band", "applies_to": "every layer and block"},
+    {"id": "flows", "role": "flows", "between": ["station", "service"]}
+  ],
+  "logical": {
+    "label": "Logical",
+    "legend": "Boxes are grouped by layer and block. The arrows are the two flows between the station and the service. The bar at the bottom applies to everything above it.",
+    "caption": "boxes grouped by layer and block"
+  },
+  "facets": [
+    {
+      "id": "deployment", "kind": "placement", "column": "runs", "label": "Deployment",
+      "fact": "Runs on", "title": "Where the software runs",
+      "legend": "Each band is a place where software runs. A layer that runs in several places appears in each. The concern applies everywhere and is not shown.",
+      "caption": "boxes grouped by where they run",
+      "one_at_deepest": true,
+      "values": [
+        {"code": "cloud", "label": "Cloud service"},
+        {"code": "station", "label": "Station board"},
+        {"code": "sensor", "label": "Sensor heads"}
+      ]
+    },
+    {
+      "id": "timing", "kind": "colour", "column": "rate", "label": "Timing",
+      "fact": "Loop rate", "parent": "first-of-children", "legend_tags": false,
+      "legend": "Colour and tag: the fastest loop the box itself runs. Darker is faster.",
+      "caption": "boxes coloured by how often they run",
+      "values": [
+        {"code": "fast", "label": "Faster than 1 Hz", "tag": "Fast", "colour": "c3 40%"},
+        {"code": "slow", "label": "1 Hz and slower", "tag": "Slow", "colour": "c3 12%"},
+        {"code": "none", "label": "No loop", "tag": "None", "colour": "plain"}
+      ]
+    },
+    {
+      "id": "owner", "kind": "colour", "column": "owner", "label": "Owner",
+      "fact": "Maintained by",
+      "legend": "Colour and tag: who maintains the box.",
+      "caption": "boxes coloured by who maintains them",
+      "values": [
+        {"code": "team", "label": "Our team", "tag": "Team", "colour": "c1"},
+        {"code": "vendor", "label": "A vendor", "tag": "Vendor", "colour": "n"},
+        {"code": "all", "label": "Everyone", "tag": "All", "colour": "plain"}
+      ]
+    }
+  ],
+  "names": {
+    "report": "20-reports/architecture.md",
+    "parts_header": "Parts",
+    "tables": {"station": "Layer", "service": "Block"}
+  }
+}

@@ -15,6 +15,9 @@ Release tags use `vMAJOR.MINOR.PATCH` and should match `package.json`.
   Each branch has one short note on the project's Git server.
   It needs Git and Python 3.9 or later, installs with `gh skill install`, and is not part of
   the npm package. Unlike the `sarathi-*` command skills, it can start without being named.
+- Add `deep-research`, an independent skill to build and review a research corpus with graded
+  citations, a glossary, figures, case studies, and an offline website. It needs Python 3.10 or
+  later and pandoc 3, installs with `gh skill install`, and is not part of the npm package.
 
 ### Changed
 

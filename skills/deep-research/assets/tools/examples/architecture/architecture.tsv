@@ -1,0 +1,25 @@
+id	parent	label	line	examples	link	runs	rate	owner
+station		On the station	Three layers run on the station.		20-reports/architecture.md#a-stack-on-the-station			
+service		Off the station	A service collects the readings and makes forecasts.		20-reports/architecture.md#a-service-off-the-station			
+concerns		Across all layers	One concern applies to every layer and block.		20-reports/architecture.md#concerns-across-all-layers			
+flows		Flows	Two flows connect the station and the service.		20-reports/architecture.md#flows			
+apps	station	Applications	Programs that warn people and show the readings on the station.		20-reports/architecture.md#applications	station	slow	team
+apps-alerts	apps	Alerts	Sends a warning when the rain passes a threshold.	SMS	20-reports/architecture.md#applications	station	slow	team
+apps-display	apps	Display	Shows the latest readings on a small screen.		20-reports/architecture.md#applications	station	slow	vendor
+firmware	station	Firmware	Microcontroller code that samples the sensors and talks to the service.		20-reports/architecture.md#firmware	station	fast	team
+fw-sampling	firmware	Sampling	Reads each sensor on a fixed timer.		20-reports/architecture.md#firmware	station	fast	team
+fw-sampling-adc	fw-sampling	ADC driver	Converts the probe voltage to a number.		20-reports/architecture.md#firmware	station	fast	team
+fw-sampling-timer	fw-sampling	Timer	Wakes the sampler once a second.		20-reports/architecture.md#firmware	station	slow	team
+fw-radio	firmware	Radio link	Sends the readings and receives settings over a long-range radio.	LoRa	20-reports/architecture.md#firmware	station	slow	vendor
+sensors	station	Sensors	The instruments that measure the weather.		20-reports/architecture.md#sensors	sensor	fast	vendor
+sensors-thermometer	sensors	Thermometer	Measures the air temperature in a shaded box.		20-reports/architecture.md#sensors	sensor	fast	vendor
+sensors-rain	sensors	Rain gauge	Counts the tips of a bucket that holds 0.2 mm of rain.		20-reports/architecture.md#sensors	sensor	fast	vendor
+ingest	service	Ingest	Receives the readings, queues them and keeps an archive.		20-reports/architecture.md#ingest	cloud	slow	team
+ingest-queue	ingest	Queue	Holds the readings until the archive stores them.	MQTT	20-reports/architecture.md#ingest	cloud	slow	vendor
+ingest-archive	ingest	Archive	Stores every reading for ten years.		20-reports/architecture.md#ingest	cloud	none	vendor
+forecast	service	Forecast	Runs a weather model on the readings every hour.		20-reports/architecture.md#forecast	cloud	slow	team
+forecast-model	forecast	Weather model	Predicts the rain for the next day from the readings.		20-reports/architecture.md#forecast	cloud	slow	team
+forecast-model-run	forecast-model	Model run	One run of the numerical model each hour.		20-reports/architecture.md#forecast	cloud	slow	team
+security	concerns	Security	Can someone change the firmware or read the radio link?	signed firmware	20-reports/architecture.md#security		none	all
+flow-up	flows	Readings	The readings go up from the station to the service.		20-reports/architecture.md#flows			
+flow-down	flows	Settings, firmware	Settings and firmware come down to the station.		20-reports/architecture.md#flows			

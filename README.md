@@ -138,6 +138,24 @@ the new version and `--force`. Without GitHub CLI, copy the folder `skills/work-
 contain a copy. The notes are on the project's own Git server, where everybody who can read the
 repository can read them.
 
+## A Separate Skill: Deep Research
+
+[`deep-research`](skills/deep-research/SKILL.md) builds a research corpus on one subject: notes with
+graded citations, a glossary, figures, case studies, and reports, compiled to a website that opens
+without a server. It is for investigations that must stand up to checks, not for a quick summary.
+It works without Sarathi's delivery process.
+
+It needs Python 3.10 or later and pandoc 3. The npm installer does not include it. Install it as
+`work-sessions` above, with its own name:
+
+```sh
+gh skill install kvsankar/sarathi deep-research --pin <version> --scope user --agent claude-code
+gh skill install kvsankar/sarathi deep-research --pin <version> --scope user --agent universal
+```
+
+The skill copies its build tools into each corpus, so a finished corpus builds without the skill.
+`scripts/new_corpus.py --upgrade <corpus>` lists what a newer version would change there.
+
 ## Optional: Keep The Installer Command
 
 Install `sarathi-sdlc` permanently when you want its installer, checker, status, version, and
@@ -392,13 +410,13 @@ correct meaning, stakeholder consent, or production readiness.
 ```text
 docs/      user-facing documentation and review notes
 prompts/   source command prompt definitions
-skills/    the Sarathi skill, and the independent skill work-sessions
+skills/    the Sarathi skill, and the independent skills work-sessions and deep-research
 src/       TypeScript CLI, checkers, status renderer, updater, and package assembly
 scripts/   installers for Windows, macOS, Linux, and WSL
 tests-node/ Node unit, contract, package, and installer tests
 tests/     browser layout tests
 specs/     specification of work-sessions
-tests-python/ tests of work-sessions
+tests-python/ tests of work-sessions and deep-research
 ```
 
 Do not treat `.github/prompts` as source in this repository. It is only an install target

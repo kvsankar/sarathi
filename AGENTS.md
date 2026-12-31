@@ -9,6 +9,9 @@ Guidance for coding agents maintaining this repository.
 - `skills/sarathi/`: skill-specific definitions and metadata.
 - `skills/work-sessions/`: an independent skill, complete in its folder. Its requirements are in
   `specs/work-sessions.md` and its tests in `tests-python/`.
+- `skills/deep-research/`: an independent skill, complete in its folder. Its tests are in
+  `tests-python/deep-research/` and, for the tools that it copies into a corpus, in
+  `skills/deep-research/assets/tools/`.
 - `src/`: TypeScript CLI, repeatable checks, status renderer, updater, and package assembly.
 - `scripts/`: Windows, macOS, Linux, and WSL installers.
 - `tests-node/`: checker, bundle, renderer, instruction-budget, and installer regressions.
@@ -60,6 +63,8 @@ when needed. Put rules that a program can check in the TypeScript checker source
   `sarathi-<stage>-<action>`.
 - Keep `work-sessions` usable without Sarathi and for every developer, system, and agent. Give
   it no names of people, companies, machines, or projects. Change its specification first.
+- Keep `deep-research` usable without Sarathi, with no names of private projects. A finished corpus
+  must build without the skill, so the tools stay complete in `assets/`.
 - Update `CHANGELOG.md` for user-visible process, checker, installer, or skill changes.
 - Keep repeatable output free of timestamps, randomness, network assets, and
   environment-dependent content unless its schema requires them.
@@ -76,7 +81,8 @@ npm ci
 npm run check
 ```
 
-Run `python3 tests-python/run.py` when changing `skills/work-sessions`.
+Run `python3 tests-python/run.py` when changing `skills/work-sessions`, and
+`python3 tests-python/run_deep_research.py` when changing `skills/deep-research`.
 
 Run `npm run test:layout` when changing the workflow-status renderer, browser tests, or
 JavaScript dependencies. The Node suite owns portable skill metadata validation.
