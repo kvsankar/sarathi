@@ -116,10 +116,11 @@ npx --yes sarathi-sdlc install --tools codex,claude-code
 
 ## A Separate Skill: Work Sessions
 
-[`work-sessions`](skills/work-sessions/SKILL.md) lets work that several agent sessions do
-together stop and go on: under another account, with another agent, or on another machine. It
-also removes the worktrees and copies that sessions leave behind, after it has proven that
-nothing is lost. It works without Sarathi's delivery process, in any Git project.
+[`work-sessions`](skills/work-sessions/SKILL.md) lets work of agent sessions stop and go on: under
+another account, with another agent, or on another machine. The branch is the piece of work, its
+commits show who works on it, and one short note for each branch says how far it is. The skill also
+removes the worktrees and copies that sessions leave behind, after it has proven that nothing is
+lost. It works without Sarathi's delivery process, in any Git project.
 
 It needs Git 2.31 or later and Python 3.9 or later. The npm installer does not include it.
 Install it once for each user account, with GitHub CLI 2.91 or later. The version is a full
@@ -134,8 +135,8 @@ gh skill install kvsankar/sarathi work-sessions --pin <version> --scope user --a
 the new version and `--force`. Without GitHub CLI, copy the folder `skills/work-sessions` to
 `~/.claude/skills/` or `~/.agents/skills/`. A project only
 [names the skill](skills/work-sessions/references/project.md) in its `AGENTS.md`; it does not
-contain a copy. The state of the work stays in the project's own Git server, or in a private
-repository that the user chooses.
+contain a copy. The notes are on the project's own Git server, where everybody who can read the
+repository can read them.
 
 ## Optional: Keep The Installer Command
 

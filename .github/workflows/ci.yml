@@ -59,7 +59,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Test the skill
-        run: python tests-python/test_work_sessions.py
+        run: python tests-python/run.py
 
   windows-install:
     name: Windows package and installer
