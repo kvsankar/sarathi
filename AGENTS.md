@@ -76,7 +76,7 @@ npm ci
 npm run check
 ```
 
-Run `python3 tests-python/test_work_sessions.py` when changing `skills/work-sessions`.
+Run `python3 tests-python/run.py` when changing `skills/work-sessions`.
 
 Run `npm run test:layout` when changing the workflow-status renderer, browser tests, or
 JavaScript dependencies. The Node suite owns portable skill metadata validation.

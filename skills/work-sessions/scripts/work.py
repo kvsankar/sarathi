@@ -1,10 +1,10 @@
-"""Stop and go on with the work of several agent sessions, on any machine and with any agent.
+"""Stop and go on with work of agent sessions, on any machine and with any agent.
 
 SKILL.md in the folder above says when to use each command. Exit codes: 0 done, 1 Git or the
 connection failed, 2 wrong command, 3 refused. Needs Git 2.31 and Python 3.9 or later, and nothing else.
 
-Without this program, a state can be read with:
-    git fetch <state repository> refs/work/<owner>/<project>/<stream> && git show FETCH_HEAD:state.json
+Without this program, the note of a branch can be read with:
+    git fetch origin refs/work/<branch> && git show FETCH_HEAD:note.md
 """
 
 import argparse
@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import platform
-import random
 import re
 import secrets
 import shutil
@@ -29,26 +28,18 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
-FORMAT = 1
-STATES = ("running", "waiting", "paused", "finished")
-STATUSES = ("active", "hold", "done")
+VERSION = "2.0.0"
+FORMAT = 2
+STATES = ("working", "handed-over", "paused", "done")
 SETTINGS = ".agents/work-sessions.json"
-NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-RUN = re.compile(r"([a-z0-9][a-z0-9-]*)\.(\d+)\.([0-9a-f]+)")
-TRIES = 60
 MARKER = "work-sessions"
 REMAKE = ["node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "dist", "build",
           "target", "coverage", ".vite", ".turbo", ".next", ".gradle", ".DS_Store", "*.tsbuildinfo", "*.pyc"]
-WORDS_HELP = "the owner's own words, typed in this session"
+WORDS_HELP = "the user's own words, typed in this session"
 
 
 class Refused(Exception):
     """The rules do not allow this step."""
-
-
-class Moved(Exception):
-    """Another session changed the state first."""
 
 
 # --- Git and names
@@ -69,8 +60,8 @@ def output(*args, at=None, text=None, env=None, ok=(0,)):
     """Bytes in and out: in text mode Python on Windows would write a carriage return into the names of files."""
     given = None if text is None else text.encode("utf-8", "surrogateescape")
     limit = next((LIMITS[one] for one in args if one in LIMITS), None)
-    with subprocess.Popen(["git", *map(str, args)], cwd=at, env=env or ENV, stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=limit is not None) as program:
+    with subprocess.Popen(["git", "-c", "log.showSignature=false", *map(str, args)], cwd=at, env=env or ENV, stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as program:  # Ctrl-C reaches only this program
         try:
             out, err = program.communicate(given, limit)
         except BaseException as error:
@@ -94,11 +85,15 @@ def output(*args, at=None, text=None, env=None, ok=(0,)):
 
 def listen():
     """When somebody stops this program, stop its push too, and undo what is half done."""
+    signals = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)]
+
     def stop(number, _):
+        LIMITS.update(dict.fromkeys(LIMITS, 30))  # from here on there is only the way back, and no second signal stops it
+        for each in signals:
+            signal.signal(each, lambda *_: None)
         sys.exit(128 + number)
-    for name in ("SIGTERM", "SIGHUP", "SIGINT"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), stop)
+    for each in signals:
+        signal.signal(each, stop)
 
 
 def reach(at, env=None):
@@ -113,28 +108,10 @@ def setting(name, *where, at=None):
     return output("config", *where, "--get", name, at=at, ok=(0, 1, 128))
 
 
-def access(at):
-    """The settings of a checkout that say how to reach its server, such as addresses, logins and ssh."""
-    listed = output("config", "-z", "--get-regexp", r"^(core\.sshcommand|ssh\.|url\.|credential\.|http\.|https\.|protocol\.)", at=at, ok=(0, 1, 128))
-    return [tuple([*entry.split("\n", 1), ""][:2]) for entry in listed.split("\0") if entry]
-
-
-def beside(url, name):
-    """The address of a repository with this name at the same host and owner."""
-    return re.sub(r"[^/:\\]+$", lambda _: name, url.rstrip("/\\")) + (".git" if url.rstrip("/\\").endswith(".git") else "")
-
-
 def repository_name(url):
     """The last one or two parts of an address, without a host, a drive or an account."""
     url = re.sub(r"^\w[\w+.-]+://[^/]*/|^[^/\\:]*:(?=[/\\])|^[^/\\:]+:", "", url.rstrip("/\\"))
     return "/".join([part for part in re.split(r"[/:\\]", re.sub(r"\.git$", "", url)) if part][-2:])
-
-
-def label(url):
-    """The name of a repository in the state. The folders of a local address can hold the name of an account."""
-    if re.match(r"[/~\\]|[A-Za-z]:[/\\]|file:", url):
-        return f"{repository_name(url).split('/')[-1]}~{hashlib.sha256(url.encode()).hexdigest()[:4]}".lower()
-    return repository_name(url).lower()
 
 
 def without_secret(url):
@@ -151,8 +128,8 @@ def remote_of(at):
     return given if given in names else ""
 
 
-def address(at, *how):
-    remote = remote_of(at)
+def address(at, *how, remote=None):
+    remote = remote_of(at) if remote is None else remote
     url = output("remote", "get-url", *how, remote, at=at) if remote else ""
     return str((main_checkout(at) / url).resolve()) if re.match(r"\.{1,2}[/\\]", url) else url
 
@@ -265,6 +242,14 @@ def this_place(name=None):
     return place
 
 
+def known_place():
+    """The identifier of this place, or an empty text. It writes nothing."""
+    try:
+        return load("places.json", {}).get(machine(), {}).get("id", "")
+    except (RuntimeError, OSError):
+        return ""
+
+
 def my_folders():
     """The recorded folders of this place. A folder that Git has moved is found by its marker."""
     here, found = this_place()["id"], {}
@@ -300,14 +285,14 @@ def plain(name):
 class Project:
     """The settings of the project around a folder, if there is one."""
 
-    def __init__(self, at, text=None):
+    def __init__(self, at):
         self.top, self.settings = None, {}
         try:
             self.top = Path(output("rev-parse", "--show-toplevel", at=at))
         except subprocess.CalledProcessError as error:
             if "not a git repository" not in reason(error):
                 raise
-        text = self.settings_text(at) if text is None else text
+        text = self.settings_text(at)
         if text:
             try:
                 self.settings = json.loads(text)
@@ -320,38 +305,6 @@ class Project:
         if version(least) > version(VERSION):
             raise Refused(f"This project needs work-sessions {least} or later; this is {VERSION}. "
                           "Show the user the install command in AGENTS.md of the project.")
-        given, origin = str(self.settings.get("state_repository", "")), address(self.top) if self.top else ""
-        usual = given if re.search(r"[/:\\]", given) else beside(origin, given) if origin and given else "" if given else origin
-        self.url = setting("work.state", at=self.top) or usual
-        self.full = label(usual) if usual else self.top.name if self.top else ""
-        self.name = plain(str(self.settings.get("project", "")) or (repository_name(usual).split("/")[-1] if usual else self.top.name if self.top else ""))
-
-        self.follow_record()
-
-    def follow_record(self):
-        """A worktree of a second repository belongs to the state that its record names, unless its own settings name one."""
-        self.own_url = self.url
-        entry = load("folders.json", {}).get(marked(self.top)) if self.top else None
-        if not entry or Path(entry["path"]) != Path(os.path.realpath(self.top)):
-            return
-        if entry["project"] != self.name and not {"state_repository", "project"} & set(self.settings) and not setting("work.state", at=self.top):
-            self.url, self.name, self.full = entry["state"], entry["project"], ""
-
-    def newer(self):
-        """The project by the settings that are on the server now, if they name another state than this checkout does."""
-        remote = remote_of(self.top) if self.top else ""
-        try:
-            found = output("ls-remote", remote, "HEAD", at=self.top, env=reach(self.top)).split() if remote else []
-        except subprocess.CalledProcessError:
-            print(f"{remote} cannot be read, so the project's settings here may be old. Tell the user.")
-            return None
-        if not found:
-            return None
-        if not commits(self.top, found[:1]):
-            output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, "HEAD", at=self.top, env=reach(self.top))
-        text = output("show", f"{found[0]}:{SETTINGS}", at=self.top, ok=(0, 128)).lstrip("\ufeff")
-        there = Project(self.top, text) if text else self
-        return there if (there.url, there.name) != (self.url, self.name) else None
 
     def settings_text(self, at):
         """The settings of this folder. An old branch can be without them: then those of the main checkout or the main branch."""
@@ -378,252 +331,207 @@ def main_checkout(at):
     return next(iter(worktrees(at)))
 
 
-# --- The state
+# --- Who
 
-class State:
-    """One stream, read and written through a small store of this program, without a checkout."""
+def person(at):
+    """The address that a commit made here gets, and the one that .mailmap gives for it. Nothing that Git makes up from the machine."""
+    try:
+        full = re.sub(r" \d+ [+-]\d+$", "", output("-c", "user.useConfigOnly=true", "var", "GIT_AUTHOR_IDENT", at=at))
+    except subprocess.CalledProcessError:
+        return ""
+    return re.search(r"<([^<>]*)>$", output("check-mailmap", full, at=at))[1].lower()
 
-    def __init__(self, url, owner, project, stream, at=None):
-        for what in (owner, project, stream):
-            if not NAME.fullmatch(what):
-                raise Refused(f"{what!r}: use lower-case letters, digits and hyphens")
-        self.url, self.owner, self.project, self.stream, self.at = url, owner, project, stream, at
-        self.ref, self.commit, self.data = f"refs/work/{owner}/{project}/{stream}", None, None
-        self.store, self.env = None, None
 
-    def key(self):
-        return {"state": without_secret(self.url), "owner": self.owner, "project": self.project, "stream": self.stream}
+def need_person(at):
+    who = person(at)
+    if not who:
+        raise Refused("Git has no name and address for commits here, so nobody can see whose note this is. Ask the user for the ones that they "
+                      "use in this repository, then: git config user.name <name>, and git config user.email <address>")
+    return who
 
-    def server(self, *args):
-        """Talk to the server with the settings of the checkout, for example another ssh key."""
-        if self.env is None:
-            env = reach(self.at)
-            mine, theirs = access(self.at), access(self.store or tempfile.gettempdir())
-            more = [entry for entry in mine if entry not in theirs or theirs.remove(entry)]
-            given = int(env.get("GIT_CONFIG_COUNT") or 0)
-            for number, (name, value) in enumerate(more, given):
-                env.update({f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value})
-            self.env = {**env, **({"GIT_CONFIG_COUNT": str(given + len(more))} if more else {})}
-        where = [f"--git-dir={self.store}"] if self.store else []
-        return output(*where, *args, at=self.store or tempfile.gettempdir(), env=self.env)
 
-    def git(self, *args, text=None, env=None):
-        return output(f"--git-dir={self.store}", *args, at=self.store, text=text, env=env)
+# --- Notes
 
-    def open(self, long):
-        """The store has the same kind of commit names as the server."""
-        name = hashlib.sha256(without_secret(self.url).encode()).hexdigest()[:16] + ("-sha256" if long else "")
-        folder = home() / "store" / name
+def in_the_way(one, branch):
+    return one.startswith(f"{branch}/") or branch.startswith(f"{one}/")
+
+
+class Notes:
+    """The notes on the server of a checkout: one chain of commits for each branch, at refs/work/<branch>."""
+
+    def __init__(self, at, remote=None):
+        self.at, self.remote, self.env, self.known = at, remote_of(at) if remote is None else remote, None, {}
+        self.alone = not output("remote", at=at)
+        if not self.alone and not self.remote:
+            raise RuntimeError("This checkout has several remotes and no origin, so it does not say where the notes are. Go to a branch that follows "
+                               "one of them, or ask the user which one it is.")
+        self.url = str(common_folder(at)) if self.alone else address(at, "--push", remote=self.remote)
+        listed = [line.split("\t") for line in output("ls-remote", "--symref", self.url, "HEAD", "refs/work/*", "refs/heads/*", at=at, env=reach(at)).splitlines()]
+        self.main = next((what[len("ref: refs/heads/"):] for what, _ in listed if what.startswith("ref: refs/heads/")), "")
+        self.refs, self.heads = ({ref[len(top):]: commit for commit, ref in listed if ref.startswith(top)} for top in ("refs/work/", "refs/heads/"))
+
+    def fetch(self, wanted):
+        """Get notes without a change to any ref. Where this account may not write, the objects go to a temporary folder."""
+        missing = [branch for branch in wanted if self.refs[branch] not in commits(self.at, [self.refs[branch]])]
+        if not missing:
+            return
+        text = "".join(f"refs/work/{branch}\n" for branch in missing)
+        how = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules", "--stdin", self.url)
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryFile(dir=folder):
-                pass
-        except OSError:  # reading must also work where this account may not write
+            output(*how, at=self.at, env=reach(self.at), text=text)
+        except subprocess.CalledProcessError:
+            objects = output("rev-parse", "--path-format=absolute", "--git-path", "objects", at=self.at)
+            if os.access(objects, os.W_OK):
+                raise
             temporary = tempfile.TemporaryDirectory(prefix="work-sessions-")
             atexit.register(temporary.cleanup)
-            folder = Path(temporary.name)
-        if not (folder / "HEAD").exists():
-            output("init", "--quiet", "--bare", f"--object-format={'sha256' if long else 'sha1'}", folder)
-        self.store, self.env = folder, None
+            self.env = {**ENV, "GIT_OBJECT_DIRECTORY": temporary.name, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+            output(*how, at=self.at, env=reach(self.at, self.env), text=text)
 
-    def load(self):
-        listed = self.server("ls-remote", self.url).splitlines()
-        found = {line.split("\t")[1]: line.split("\t")[0] for line in listed}
-        some = next(iter(found.values()), "") or output("rev-parse", "--verify", "--quiet", "HEAD", at=self.at, ok=(0, 1, 128))
-        if self.store is None:
-            self.open(len(some) == 64)
-        self.commit, self.data = found.get(self.ref), None
-        if self.commit:
-            self.server("fetch", "--quiet", "--no-write-fetch-head", "--no-auto-maintenance", self.url, self.ref)
+    def git(self, *args):
+        return output(*args, at=self.at, env=self.env)
+
+    def read(self, branch, local=False):
+        """The newest note of a branch, or None. With local, the one that this clone has taken or written last."""
+        commit = self.seen(branch) if local else self.refs.get(branch)
+        if not commit:
+            return None
+        if commit not in self.known:
+            if not local:
+                self.fetch([branch])
             try:
-                data = json.loads(self.git("show", f"{self.commit}:state.json"))
-                if int(str(data["format"]).split("/")[-1]) > FORMAT:
-                    raise Refused(f"The state {self.stream} has a newer format. Update work-sessions; this is {VERSION}.")
-                self.data = {**data, "run": int(data["run"]), "token": str(data["token"]), "sessions": list(data["sessions"])}
+                data = json.loads(self.git("show", f"{commit}:state.json"))
+                if int(data["format"]) > FORMAT:
+                    raise Refused(f"The note of {branch} has a newer format. Update work-sessions; this is {VERSION}.")
+                who, name, saved = self.git("log", "-1", "--format=%aE%x00%aN%x00%cI", commit).split("\0")
+                note = {"files": "", "left": [0, 0], "words": "", "agent": "", **data, "commit": commit, "who": who.lower(), "name": name, "saved": saved,
+                        "place": {"id": str(data["place"]["id"]), "label": str(data["place"]["label"])}, "text": self.git("show", f"{commit}:note.md")}
+                if (note["state"] not in STATES or not all(isinstance(note[key], str) for key in ("since", "words", "agent", "files"))
+                        or not re.fullmatch(r"([0-9a-f]{40,64})?", note["files"])
+                        or note["left"] is not None and [type(number) for number in note["left"]] != [int, int]):
+                    raise ValueError
+                self.known[commit] = note
             except (ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-                raise RuntimeError(f"The state {self.stream} is damaged and cannot be read. Do not take over. Tell the user.") from None
-        return self
+                raise RuntimeError(f"The note of {branch} is damaged and cannot be read. Tell the user.") from None
+        return self.known[commit]
 
-    def files(self):
-        listed = self.git("ls-tree", "-r", self.commit).splitlines() if self.commit else []
-        return {line.split("\t", 1)[1]: line.split()[2] for line in listed}
+    def seen(self, branch):
+        """The note that this clone has taken or written last."""
+        return output("rev-parse", "--verify", "--quiet", f"refs/work/{branch}", at=self.at, ok=(0, 1))
 
-    def push(self, data, message, texts=None):
-        """Write one commit on the state that was read. Git refuses it when the state has moved."""
-        blobs = self.files()
-        for path, text in {**(texts or {}), "state.json": json.dumps(data, indent=2, ensure_ascii=False) + "\n"}.items():
-            blobs[path] = self.git("hash-object", "-w", "--stdin", text=text)
-        notes = "".join(f"100644 blob {blob}\t{path.split('/', 1)[1]}\n"
-                        for path, blob in sorted(blobs.items()) if path.startswith("sessions/"))
-        tree = f"040000 tree {self.git('mktree', text=notes)}\tsessions\n" if notes else ""
-        tree += f"100644 blob {blobs['state.json']}\tstate.json\n"
-        who = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER")
-               for part, value in (("NAME", self.owner), ("EMAIL", f"{self.owner}@work-sessions.invalid"))}
-        parent = ["-p", self.commit] if self.commit else []
-        commit = self.git("commit-tree", self.git("mktree", text=tree), *parent, "-m", message, env={**ENV, **who, "TZ": "UTC"})
-        try:
-            self.server("push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", f"--force-with-lease={self.ref}:{self.commit or ''}", self.url, f"{commit}:{self.ref}")
+    def need_room(self, branch):
+        """Git cannot have a ref below the name of another one, such as fix and fix/login. Say it before anything is made."""
+        there = next((one for one in sorted(self.refs) if in_the_way(one, branch)), None)
+        if there:
+            raise Refused(f"Git cannot have a note for {branch} beside the one for {there}. Use another name for the branch. Or, if {there} is done, ask the user "
+                          f"about: forget {there}")
+
+    def keep(self, branch, new):
+        """Older notes of this clone that the new one does not lead to stay in it under another name, because files can be only there."""
+        for name in output("for-each-ref", "--format=%(refname)", "refs/work", at=self.at).split():
+            commit = output("rev-parse", name, at=self.at)
+            one = name[len("refs/work/"):]
+            if in_the_way(one, branch) or one == branch and beyond(self.at, {commit}, {new}):
+                kept = f"refs/removed/work/{commit}"
+                output("update-ref", kept, commit, at=self.at)
+                output("update-ref", "-d", name, commit, at=self.at)
+                print(f"The server does not have the older note for {one} that this clone knows. It stays in this clone: git show {kept}:note.md")
+
+    def write(self, branch, data, text, files=""):
+        """One more commit on the note that was read. Git refuses it when another one came first. The commit with saved files is its second parent."""
+        old = self.refs.get(branch)
+        kept = {key: data[key] for key in ("state", "since", "words", "agent", "place", "files", "left")}
+
+        def commit(parents, **more):
+            blobs = {"state.json": json.dumps({"format": FORMAT, "branch": branch, **kept, **more}, indent=2, ensure_ascii=False) + "\n", "note.md": text}
+            tree = "".join(f"100644 blob {output('hash-object', '-w', '--stdin', text=blobs[name], at=self.at)}\t{name}\n" for name in sorted(blobs))
+            return output("commit-tree", output("mktree", text=tree, at=self.at), *(part for one in parents for part in ("-p", one)),
+                          "-m", f"{kept['state']}: {branch}", at=self.at)
+        first = [old] if old else [commit([], files="")] if files else []  # so the second parent is always the files
+        new = commit([*first, *([files] if files else [])])
+        ref = f"refs/work/{branch}"
+        try:  # a hook of the repository must see the files, but not each note
+            output("push", "--quiet", *([] if files else ["--no-verify"]), "--no-follow-tags", "--no-recurse-submodules", f"--force-with-lease={ref}:{old or ''}",
+                   self.url, f"{new}:{ref}", at=self.at, env=reach(self.at))
+            self.keep(branch, new)
+            output("update-ref", ref, new, at=self.at)
         except subprocess.CalledProcessError:
-            found = self.server("ls-remote", self.url, self.ref)
-            there = found.split()[0] if found else None
-            if there != commit:  # equal: the push arrived, only its answer was lost
-                if there != self.commit:
-                    raise Moved from None
+            there = "".join(output("ls-remote", self.url, ref, at=self.at, env=reach(self.at)).split()[:1])
+            if there != new:  # equal: the push arrived, only its answer was lost
+                if there != (old or ""):
+                    raise Refused(f"Another session saved a note for {branch} at this moment. Look at it: show {branch}. Then tell the user.") from None
                 raise
-        self.commit, self.data = commit, data
-        with contextlib.suppress(OSError, RuntimeError), alone():  # only a help for start: the state itself is written
-            known, url = load("known.json", []), without_secret(self.url)
-            if url not in known:
-                store("known.json", [*known, url])
-
-    def need(self):
-        if self.data is None:
-            raise Refused(f"There is no stream {self.stream} of {self.owner} yet. To begin one, use take-over with --new.")
-        return self.data
-
-    def same_run(self, run, running=False):
-        data = self.need()
-        if run != run_name(self.stream, data):
-            raise Refused(f"Stop. The run {run_name(self.stream, data)} leads now ({data['coordinator']}); you are {run}. "
-                          "Do not write, push or merge. Tell the user.")
-        if running and data["state"] != "running":
-            raise Refused(f"The work is {data['state']}. Start nothing, and merge nothing. You may still save your work.")
-        return data
-
-    def change(self, run, edit, message, texts=None, running=False):
-        """Repeat an edit on the newest state while other sessions of the same run write too."""
-        for _ in range(TRIES):
-            data = json.loads(json.dumps(self.same_run(run, running)))
-            edit(data)
-            try:
-                return self.push(data, message, texts)
-            except Moved:
-                time.sleep(random.uniform(0, 0.4))
-                self.load()
-        raise RuntimeError("the state changed too often; nothing was written")
+            self.keep(branch, new)
+            output("update-ref", ref, new, at=self.at)
+        except BaseException:  # somebody stops this program: the server can have the new note already
+            with contextlib.suppress(subprocess.CalledProcessError):
+                output("push", "--quiet", "--no-verify", "--no-recurse-submodules", f"--force-with-lease={ref}:{new}", self.url, f"{old or ''}:{ref}",
+                       at=self.at, env=reach(self.at))
+            raise
+        self.refs[branch] = new
 
 
-def run_name(stream, data):
-    """Stream, number, and a random part, so that a stream that began again does not know an old run."""
-    return f"{stream}.{data['run']}.{data['token']}"
+def saved_files(at, on_server_=None):
+    """The commits with files that the notes of this clone hold. For a submodule, only those that its server has now too."""
+    found = []
+    for commit in output("for-each-ref", "--format=%(objectname)", "refs/work", at=at).split():
+        if on_server_ is None or commit in on_server_:
+            found += [line.split()[1] for line in output("log", "--first-parent", "--format=%P", commit, at=at).splitlines() if len(line.split()) == 2]
+    return commits(at, found)
 
 
-def session_of(data, name):
-    for one in data["sessions"]:
-        if one["name"] == name:
-            return one
-    raise Refused(f"There is no session {name}. Add it with: session {name} --task \"<task>\"")
+def confirm_first(notes, who, confirmed):
+    """The first note of a person here needs a yes, because others can read it, and because the address can be a wrong one."""
+    if confirmed:
+        return
+    for branch in notes.refs:
+        with contextlib.suppress(Refused, RuntimeError):
+            if notes.read(branch)["who"] == who:
+                return
+    known = output("log", "--all", "--max-count=1", "--format=%H", "--fixed-strings", "--regexp-ignore-case", f"--author=<{who}>", at=notes.at)
+    raise Refused(f"No branch of {repository_name(notes.url)} has a note of {who} now, so this can be their first one. Everybody who can read this repository can read notes and saved files. "
+                  + ("" if known else f"And no commit in this repository has the address {who}. ")
+                  + "Ask the user if this is right, then add --confirm-first.")
 
 
-def take_over(state, args, project):
-    fresh = state.data is None
-    if fresh:
-        if not args.new:
-            raise Refused(f"There is no stream {state.stream} of {state.owner} for {state.project} in {repository_name(state.url)}. "
-                          "Tell the user. To begin one, add --new.")
-        if project.newer():
-            raise Refused("This checkout is older than the settings of the project, which name another state. Bring it up to date first.")
-        if not args.confirm_visible:
-            raise Refused(f"Everybody who can read {repository_name(state.url)} can read the state: names, tasks and notes. "
-                          "Ask the user if that is right, then add --confirm-visible.")
-        old = {"format": f"work-sessions/{FORMAT}", "run": 0, "places": {}, "projects": [],
-               "sessions": [{"name": "coordinator", "status": "active", "task": "leads the stream", "worktrees": []}]}
-    else:
-        old = state.data
-        if args.new:
-            raise Refused(f"The stream {state.stream} exists already.")
-        if old["state"] != "waiting" and not args.words:
-            raise Refused(f"The work is {old['state']} ({old['coordinator']}). Only the owner, {state.owner}, can say that you "
-                          "take over. Then give the owner's words with --words.")
-        if project.full and project.full not in old["projects"] and not (args.same_project and args.words):
-            raise Refused(f"This stream was begun for {', '.join(old['projects'])}; this is {project.full}. Ask the user if that is the same "
-                          "project, for example a fork. If it is, add --same-project and the user's words with --words.")
-    place = this_place()
-    data = {**old, "projects": sorted({*old["projects"], project.full} - {""}), "state": "running", "run": old["run"] + 1, "token": secrets.token_hex(3), "coordinator": args.who, "coordinator_place": place["id"],
-            "words": args.words, "since": stamp(), "places": {**old["places"], place["id"]: place["label"]}}
-    data["sessions"] = [{**one, "status": "active"} if one["name"] == "coordinator" else one for one in data["sessions"]]
+def of(note):
+    return f"{note['name']} <{note['who']}>"
+
+
+def headline(branch, note):
+    words = f"\n    \"{note['words']}\"" if note["words"] else ""
+    agent = f", {note['agent']}" if note["agent"] else ""
+    return f"{branch}: {note['state']} since {note['since'][:16]}Z, saved by {of(note)}\n    in {note['place']['label']}{agent}, {note['saved'][:16]}{words}"
+
+
+def folder_of(main, branch):
+    """The worktree of this clone that has the branch, also in the middle of a rebase."""
+    trees = worktrees(main)
+    for path, text in trees.items():
+        if f"branch refs/heads/{branch}" in text.splitlines():
+            return path
+    for path, text in trees.items():
+        with contextlib.suppress(OSError, subprocess.CalledProcessError):
+            if "detached" in text.splitlines() and branch_here(path) == branch:
+                return path
+    return None
+
+
+def looks(path, branch, notes):
+    """How a folder compares with the server's branch."""
+    if not path.exists():
+        return f"{path}, which is gone"
     try:
-        state.push(data, f"run {data['run']} takes over")
-    except Moved:
-        raise Refused("Another session took over, or saved, at this moment. Read the state again.") from None
-    print(f"You are the run {run_name(state.stream, data)}, and you coordinate. Give this name to each session that you start.")
-
-
-def set_state(state, args):
-    def edit(data):
-        if data["state"] == "paused" and args.state != "paused" and not args.words:
-            raise Refused("Only the owner ends a pause. Give the owner's words with --words.")
-        if args.state == "waiting" and data["state"] != "waiting" and not args.words:
-            raise Refused("With \"waiting\", the next agent takes over by itself. Only the owner decides that: give the owner's words with --words.")
-        left = [one["name"] for one in data["sessions"] if one["status"] != "done" and one["name"] != "coordinator"]
-        if args.state == "finished" and left:
-            raise Refused(f"These sessions are not done: {', '.join(left)}. Finish them first, or use paused.")
-        if args.state != data["state"]:
-            data.update(state=args.state, since=stamp(), words=args.words)
-    state.change(args.run, edit, f"state {args.state}")
-    print(f"The stream {state.stream} is {args.state}.")
-
-
-def set_session(state, args):
-    if not NAME.fullmatch(args.name):
-        raise Refused(f"{args.name!r}: use lower-case letters, digits and hyphens")
-
-    def edit(data):
-        ends = args.status == "done" and not args.task and args.name in [one["name"] for one in data["sessions"]]
-        if data["state"] == "finished" and not ends:
-            raise Refused("This work is finished. For more work on it, take over first, with the owner's words.")
-        if args.name not in [one["name"] for one in data["sessions"]]:
-            if not args.task:
-                raise Refused(f"The new session {args.name} needs --task.")
-            data["sessions"].append({"name": args.name, "status": "active", "task": args.task, "worktrees": []})
-        one = session_of(data, args.name)
-        one.update({key: value for key, value in (("task", args.task), ("status", args.status)) if value})
-    state.change(args.run, edit, f"session {args.name}")
-    print(f"written: {args.name}")
-
-
-def save(state, args):
-    try:
-        text = sys.stdin.buffer.read().decode("utf-8-sig") if args.file == "-" else Path(args.file).read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as error:
-        raise Refused(f"{args.file}: {error}") from None
-    if not text.strip():
-        raise Refused(f"{args.file} is empty")
-
-    def edit(data):
-        session_of(data, args.name)["saved"] = stamp()
-    state.change(args.run, edit, f"save {args.name}", {f"sessions/{args.name}.md": text.rstrip() + "\n"})
-    print(f"saved: {args.name}")
-
-
-# --- Showing
-
-def where_is(tree, session, place, folders, places):
-    later = max((t for t in session["worktrees"] if (t["repository"], t["branch"]) == (tree["repository"], tree["branch"])), key=lambda t: t["since"])
-    newer = "" if later["id"] == tree["id"] else f". The work went on later in {'another folder' if later['place'] == tree['place'] else places.get(later['place'], 'another place')}"
-    if tree["place"] != place["id"]:
-        use = "" if session["status"] == "done" else f": use its branch or safety copy{newer}"
-        return f"in another place ({places.get(tree['place'], 'unknown')}){use}"
-    known = folders.get(tree["id"])
-    if not known or not Path(known["path"]).is_dir():
-        return "the folder is gone, and the work is done" if session["status"] == "done" else f"the folder is gone: use its branch or safety copy{newer}"
-    path = known["path"]
-    try:
-        lines = output("status", "--porcelain", "-uall", at=path).splitlines()
-        branch = output("branch", "--show-current", at=path)
+        count = len(output("status", "--porcelain", "-uall", at=path).splitlines())
     except (subprocess.CalledProcessError, Refused):
         return f"{path}, here, but Git fails in it: find out why before you work there"
-    moved = "" if branch == tree["branch"] else f", now on {branch or 'no branch'}"
-    try:
-        url = address(path)
-        there = output("ls-remote", url, f"refs/heads/{tree['branch']}", at=path, env=reach(path)).split() if url else []
-        if there and not is_in(path, there[0]):
-            both = beyond(path, commits(path, ["HEAD"]), commits(path, there[:1]) or tips(path, "refs/remotes"))
-            moved += (". But this folder and the server both have commits of their own on this branch, as after a rebase: compare before you go on"
-                      if both else ". But the server has commits that are not here on this branch: fetch, and compare before you go on")
-    except subprocess.CalledProcessError:
-        moved += ". The server's branch cannot be read"
-    return f"{path}, here, {len(lines)} file(s) without a commit{moved}{newer}"
+    more, there = "", "" if notes.alone else notes.heads.get(branch)
+    if there and not is_in(path, there):
+        both = beyond(path, commits(path, ["HEAD"]), commits(path, [there]) or tips(path, "refs/remotes"))
+        more = (". But this folder and the server both have commits of their own on this branch, as after a rebase: compare before you go on"
+                if both else ". But the server has commits that are not here on this branch: fetch, and compare before you go on")
+    step = unfinished(path)
+    return f"{path}, here, {count} file(s) without a commit{f', and a step of Git that is not finished ({step})' if step else ''}{more}"
 
 
 def is_in(path, commit):
@@ -631,88 +539,377 @@ def is_in(path, commit):
     return done.returncode == 0
 
 
-def next_step(data):
-    return {
-        "waiting": "Take over now, unless the user's message gives another task.",
-        "paused": "Do not go on by yourself. Take over only when the user says that the work goes on, for example \"continue\".",
-        "finished": "Nothing is left to do. Take over only when the user gives more work for it.",
-        "running": "Another session leads, or stopped without a word. Leave it alone, unless the user says that you go on with it.",
-    }[data["state"]]
+def amount(left):
+    """What was only in a folder: the numbers of files and commits, or nothing at all when Git could not tell."""
+    if left is None:
+        return "an unknown number of files and commits"
+    return " and ".join(f"{number} {what}{'' if number == 1 else 's'}" for number, what in zip(left, ("file", "commit")) if number)
 
 
-def headline(state):
-    data = state.data
-    place = data["places"].get(data.get("coordinator_place"), "unknown place")
-    words = f"\n  The owner's words: \"{data['words']}\"" if data["words"] else ""
-    return (f"{state.stream}: {data['state']}, since {data['since']}, run {run_name(state.stream, data)}\n"
-            f"  Coordinator: {data['coordinator']} ({place}){words}")
+def no_branch(branch):
+    return f"The server has no branch {branch}: it was never pushed, or it has landed and is deleted. Compare the work with the main branch first"
 
 
-def show(state, args):
-    data = state.need()
-    if args.name:
-        if f"sessions/{args.name}.md" not in state.files():
-            raise Refused(f"The session {args.name} has no saved state.")
-        print(state.git("show", f"{state.commit}:sessions/{args.name}.md"))
-        return
-    place, folders = this_place(), my_folders()
-    print(headline(state))
-    for one in data["sessions"]:
-        print(f"\n{one['name']} [{one['status']}]: {one['task']}\n  Saved: {one.get('saved', 'never')}")
-        for tree in one["worktrees"]:
-            print(f"  {tree['folder']} ({tree['repository']}, {tree['branch']}): {where_is(tree, one, place, folders, data['places'])}")
+def where(notes, branch, note):
+    """Where the work of a branch is, seen from here."""
+    path, here = folder_of(notes.at, branch), known_place()
+    if path:
+        text = looks(path, branch, notes)
+    else:
+        text = "no folder here"
+    if amount(note["left"]) and note["place"]["id"] != here:
+        text += f". When the note was saved, this was only there: {amount(note['left'])}"
+    if note["files"]:
+        text += ". The note has files without a commit"
+    if not notes.alone and branch not in notes.heads:
+        text += f". {no_branch(branch)}"
+    return text
 
 
-def start(project, owner):
+NEXT = {
+    "handed-over": "Take it now, unless the user's message gives another task.",
+    "paused": "Do not go on by yourself. Take it when the user says that the work goes on, for example \"continue\".",
+    "working": "A session has it, or stopped without a word. Leave it alone, unless it is yours or the user says that you go on with it.",
+    "done": "Nothing is left to do. Take it only when the user gives more work for it.",
+}
+
+
+def start(at):
     """What a new session must know before it answers. Changes nothing, and says when it cannot know."""
-    if owner and not NAME.fullmatch(owner):
-        raise Refused(f"work.owner is {owner!r}: use lower-case letters, digits and hyphens")
-    urls, unknown = [project.url] if project.url else load("known.json", []), not project.url
-    if unknown:
-        print("This folder does not say where saved work is. There may be some: run this again in a checkout of the project. If the project has no "
-              "server, ask the user for a state repository: git config work.state <address>."
-              + (" This place knows of:" if urls else ""))
-    failed = unknown and not urls
-    for url in urls:
-        name = repository_name(url)
+    try:
+        notes = Notes(at)
+        notes.fetch(notes.refs)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"The notes cannot be read. Do not go on with work of an earlier session. Tell the user.\n{reason(error)}") from None
+    who, mine, theirs, failed = person(at), [], [], False
+    print(f"You work as {who}." if who else "Git has no address for commits here (user.email), so this cannot tell which work is the user's. Ask them for it.")
+    if notes.alone:
+        print("This repository has no server, so its notes are only on this machine.")
+    for branch in sorted(notes.refs):
         try:
-            env = State(url, "x", "x", "x", project.top)
-            refs = [line.split("\t")[1].split("/")[2:] for line in env.server("ls-remote", url, "refs/work/*").splitlines()]
-        except subprocess.CalledProcessError as error:
-            print(f"The saved work in {name} cannot be read. Do not take over. Tell the user.\n{reason(error)}")
+            note = notes.read(branch)
+            (mine if note["who"] == who else theirs).append((branch, note))
+        except (Refused, RuntimeError) as error:
+            print(f"\n{error}")
             failed = True
-            continue
-        if any(len(ref) != 3 for ref in refs):
-            print(f"{name} has saved work in a form that this version does not know. Tell the user.")
-        mine = [ref for ref in refs if len(ref) == 3 and ref[0] == owner and (unknown or ref[1] == project.name)]
-        newer = None if unknown or mine else project.newer()
-        if newer:
-            print("This checkout is older than the settings of the project. Bring it up to date before you take over.")
-            return start(newer, owner)
-        others = [] if unknown or mine else [repository_name(one) for one in load("known.json", []) if one != without_secret(url)]
-        if not refs:
-            print(f"No work is saved in {name}.")
-        elif not owner:
-            print(f"This account has no owner name, and {name} holds saved work of: {', '.join(sorted({ref[0] for ref in refs}))}.\n"
-                  "Tell the user in one line. If one of these names is the user's: git config --global work.owner <name>")
-        elif owner in {ref[0] for ref in refs} and not mine:
-            print(f"{owner} has saved work in {name}, but for: {', '.join(sorted({ref[1] for ref in refs if ref[0] == owner and len(ref) > 1}))}. This project is "
-                  f"{project.name}. Ask the user if it is the same project under another name. If so, set \"project\" in {SETTINGS} "
-                  "to that name, and run start again. Do not begin a new stream.")
-        elif not mine:
-            print(f"No work of {owner}{'' if unknown else f' for {project.name}'} is saved in {name}.\n"
-                  f"It has work of: {', '.join(sorted({f'{ref[0]} ({ref[1]})' for ref in refs if len(ref) > 1}))}")
-        if others:
-            print(f"This place also knows saved work in: {', '.join(others)}. If this project belongs to one of them, tell the user.")
-        for ref in sorted(mine):
-            print(f"\nWork of {owner} for {ref[1]}, in {name}:")
-            state = State(url, *ref, project.top).load()
-            if state.data:
-                other = "" if unknown or not project.full or project.full in state.data["projects"] else (
-                    f"It was begun for {', '.join(state.data['projects'])}; this is {project.full}. Ask the user if that is the same project.")
-                print(f"{headline(state)}\n  {other or next_step(state.data)}")
+    if not notes.refs:
+        print("No branch has a note.")
+    for branch in output("for-each-ref", "--format=%(refname:lstrip=2)", "refs/work", at=at).split():
+        if branch not in notes.refs:
+            with contextlib.suppress(Refused, RuntimeError):
+                note = notes.read(branch, local=True)
+                if note["state"] != "done":
+                    print(f"\nThis clone has a note that the server does not have. Somebody deleted it there, or this is another server. Ask the user:\n  "
+                          f"{headline(branch, note)}\n    git show refs/work/{branch}:note.md")
+    for title, group in (("Your work", mine), ("Work of others", theirs)):
+        going_on = [(branch, note) for branch, note in group if note["state"] != "done"]
+        if going_on:
+            print(f"\n{title}:")
+        for branch, note in going_on:
+            print(f"  {headline(branch, note)}")
+            if group is mine:
+                print(f"    {where(notes, branch, note)}\n    {NEXT[note['state']]}")
+    if any(note["state"] == "done" for _, note in mine):
+        print(f"\n{sum(note['state'] == 'done' for _, note in mine)} note(s) of yours say done. See: clean")
+    if who:
+        list_without_note(notes, who)
     if failed:
         raise RuntimeError("something could not be read, see above")
+
+
+def main_branch(at, remote):
+    """The branch that others start from, as this clone knows it."""
+    usual = output("symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD", at=at, ok=(0, 1, 128)) if remote else ""
+    names_ = [f"refs/remotes/{remote}/{name}" for name in ("main", "master") if remote] + ["refs/heads/main", "refs/heads/master"]
+    return usual or next((name for name in names_ if output("rev-parse", "--verify", "--quiet", name, at=at, ok=(0, 1))), "")
+
+
+def author_of(at, commit, base):
+    """Whose a branch is without a note: address, name and day of the last commit made on it. Not a merge, and nothing that came in with one."""
+    how = ("log", "-1", "--first-parent", "--format=%aE%x00%aN%x00%cs", commit)
+    address_, name, day = (output(*how, "--no-merges", *([f"^{base}"] if base else []), at=at) or output(*how, at=at)).split("\0")
+    return address_.lower(), name, day
+
+
+def list_without_note(notes, who):
+    """The person's branches with commits of their own and no note: the last commit that is no merge says whose a branch is."""
+    base = main_branch(notes.at, notes.remote)
+    if not base:
+        print("\nThis clone does not know the server's main branch, so it cannot tell which other branches are the user's.")
+        return
+    found = {}
+    where_ = ["refs/heads", *([f"refs/remotes/{notes.remote}"] if notes.remote else [])]
+    for line in output("for-each-ref", "--sort=-committerdate", f"--no-merged={base}", "--format=%(objectname) %(refname)", *where_, at=notes.at).splitlines():
+        commit, ref = line.split(" ", 1)
+        name = ref.split("/", 2 if ref.startswith("refs/heads/") else 3)[-1]
+        if name not in notes.refs:
+            found.setdefault(name, commit)
+    mine = []
+    for name, commit in found.items():
+        author, _, day = author_of(notes.at, commit, base)
+        if author == who:
+            mine.append(f"  {name}, {day}")
+    if mine:
+        print("\nYour branches without a note, as this clone knows them. Nobody saved how far they are:\n" + "\n".join(mine[:8]))
+        if len(mine) > 8:
+            print(f"  and {len(mine) - 8} older ones")
+
+
+def show(at, branch):
+    notes = Notes(at)
+    branch = branch or current_branch(at)
+    note = notes.read(branch)
+    if not note:
+        raise Refused(f"{branch} has no note.")
+    print(f"{headline(branch, note)}\n    {where(notes, branch, note)}\n    {NEXT[note['state']]}\n\n{note['text'] or '(no text yet)'}")
+
+
+def branch_here(at):
+    """The branch of a folder, also in the middle of a rebase, or an empty text."""
+    branch = output("branch", "--show-current", at=at)
+    for step in () if branch else ("rebase-merge", "rebase-apply"):
+        with contextlib.suppress(OSError):
+            branch = (git_folder(at) / step / "head-name").read_text(encoding="utf-8").strip()
+    return branch[len("refs/heads/"):] if branch.startswith("refs/heads/") else branch
+
+
+def current_branch(at):
+    branch = branch_here(at)
+    if not branch:
+        raise Refused(f"{at} is on no branch. Make a branch for the work first.")
+    return branch
+
+
+def check(at):
+    notes, branch = Notes(at), current_branch(at)
+    note = notes.read(branch)
+    if not note:
+        raise Refused(f"{branch} has no note.")
+    if note["commit"] != notes.seen(branch):
+        raise Refused(f"Stop. {of(note)} saved a note for {branch} in {note['place']['label']}, which this clone has not taken. Do not write, push or merge. Tell the user.")
+    if note["state"] != "working":
+        raise Refused(f"{branch} is {note['state']}. Start nothing, and merge nothing. You may still save your work.")
+    print(f"{branch}: this clone has the newest note, and the work goes on.")
+
+
+def given_text(name):
+    try:
+        text = sys.stdin.buffer.read().decode("utf-8-sig") if name == "-" else Path(name).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refused(f"{name}: {error}") from None
+    if not text.strip():
+        raise Refused(f"{name} is empty")
+    return text.rstrip() + "\n"
+
+
+def save(args):
+    at = Path(output("rev-parse", "--show-toplevel", at=args.repo))
+    Project(at)  # refuses a program that is too old
+    need_commit(at)
+    who, notes = need_person(at), Notes(at)
+    branch = args.branch or current_branch(at)
+    folder = at if branch_here(at) == branch else folder_of(at, branch)
+    folder = folder if folder and folder.exists() else None
+    note, seen = notes.read(branch), notes.seen(branch)
+    landed = note and args.state == "done" and args.words and not folder  # nothing is lost: the text and the files stay
+    if note and note["commit"] != seen and not landed:
+        hint = " On the main branch, it is better to make a branch of your own." if folder == main_checkout(at) else ""
+        raise Refused(f"{of(note)} saved a note for {branch} on {note['saved'][:16]}, and this clone has not taken it. "
+                      f"Look at it: show {branch}. To go on from it: take {branch}.{hint}")
+    if note and note["who"] != who and not args.words:
+        raise Refused(f"The note of {branch} is of {of(note)}. If the user says that they go on with this work, take the branch first, with their words: take {branch}")
+    state = args.state or (note["state"] if note else "working")
+    if state == "handed-over" and not args.words and (not note or note["state"] != state):
+        raise Refused("With handed-over, the next session goes on by itself. Only the user decides that: give the user's words with --words.")
+    if state == "working" and note and note["state"] in ("paused", "done") and not args.words:
+        raise Refused(f"{branch} is {note['state']}. Only the user says that the work goes on. Give the user's words with --words.")
+    here = output("for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}", at=at)
+    if not note:
+        base = main_branch(at, notes.remote)
+        if not here:
+            raise Refused(f"This clone has no branch {branch}.")
+        address_, name, _ = author_of(at, here, base)
+        own = beyond(at, {here}, commits(at, [base])) if base else branch != notes.main
+        if own and address_ != who and not args.words:
+            raise Refused(f"{branch} has no note, and its last commit is by {name} <{address_}>. If the user says that they go on with it, give their words with --words.")
+    text = given_text(args.file) if args.file else note["text"] if note else ""
+    old = files = note["files"] if note else ""
+    left = note["left"] if note else [0, 0]
+    if args.files:
+        if not folder:
+            raise Refused(f"No folder here has the branch {branch}.")
+        old = files = with_files(folder, branch, notes, args)
+        if not files:
+            return
+    if folder or here and not (note and note["commit"] != seen):
+        files, left = only_in(folder, branch, notes, old)
+        files = old if args.files else files
+    if not note and not args.file and state != "done":
+        raise Refused(f"The first note of {branch} needs a text: what the goal is, what is done, and what is next.")
+    if not note:
+        notes.need_room(branch)
+    confirm_first(notes, who, args.confirm_first)
+    same = note and note["state"] == state
+    place = this_place() if folder or here else note["place"]  # where the rest of the work is
+    data = {"state": state, "since": note["since"] if same else stamp(), "words": args.words or (note["words"] if same else ""),
+            "agent": args.who or (note["agent"] if note else ""), "place": place, "files": files, "left": left}
+    with recorded(folder):
+        notes.write(branch, data, text, files if args.files else "")
+    print(f"saved: {branch} is {state}" + (", in this repository, so only on this machine" if notes.alone else f", in {repository_name(notes.url)}"))
+    step = unfinished(folder) if folder else ""
+    if step and state != "done":
+        print(f"A step of Git is not finished in this folder ({step}). Say so in the note, or finish it first.")
+    if amount(left):
+        print(f"This is only in {'this folder' if folder else 'this clone' if here else note['place']['label']}: {amount(left)}. "
+              + ("If all of the work has landed, nothing is lost." if state == "done" else "Commit and push, or use --files."))
+    missing = differing(folder, old) if folder and old and not files and state != "done" else ""
+    if missing:
+        print(f"The note does not name the saved files any more. They stay in its history, and are not here like that: {missing}")
+    clean_by_itself()
+
+
+def between(folder, one, other):
+    """The names of the files that differ."""
+    return {*names(output("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", one, other, at=folder))}
+
+
+def differing(folder, saved):
+    """What was saved with a note and is not like that in this folder, and how to see it."""
+    try:
+        base = output("merge-base", "HEAD", saved, at=folder, ok=(0, 1)) or f"{saved}~1"
+        found = sorted(between(folder, base, saved) & between(folder, saved, whole_tree(folder)))
+    except (Refused, OSError, subprocess.CalledProcessError):
+        return f"it is not known what. Look: git show --stat {saved}"
+    return listed(found, saved)
+
+
+def listed(found, saved):
+    more = f" and {len(found) - 10} more" if len(found) > 10 else ""
+    return f"{', '.join(found[:10])}{more}. To see one as it was saved: git show {saved}:<path>" if found else ""
+
+
+def only_in(folder, branch, notes, saved):
+    """What nobody else can get: files without a commit, and commits that no branch of the server has. Also the commit with saved files, as
+    long as something here is newer than the server's branches, or a saved file has no commit yet. An older version is better than nothing."""
+    try:
+        at, tips_, loose, count, kept = folder or notes.at, [f"refs/heads/{branch}", *(["HEAD"] if folder else [])], set(), 0, "" if folder else saved
+        if not notes.alone:
+            on_server(at, notes.remote, notes.url)  # gets what is new there
+            landed, tips_ = commits(at, notes.heads.values()), commits(at, tips_)
+            count = int(output("rev-list", "--count", "--stdin", at=at, text=without(tips_, landed | ({saved} if saved else set()))))
+            if saved and beyond(at, tips_, landed):
+                kept = saved
+        if folder:
+            hidden = any(line[0] != "H" and os.path.lexists(folder / line[2:]) for line in names(output("ls-files", "-v", "-z", at=folder)))
+            if hidden or output("status", "--porcelain", "-uall", "--ignore-submodules=none", at=folder):
+                tree = whole_tree(folder)
+                loose = between(folder, "HEAD", tree)
+                if saved and loose & between(folder, f"{saved}~1", saved) - between(folder, f"{saved}~1", "HEAD"):
+                    kept = saved
+                if kept:
+                    loose = loose & between(folder, saved, tree) | {*filtered(folder, tree)}
+            count += 0 if notes.alone else in_submodules(folder)
+        return kept, [len(loose), count]
+    except (Refused, OSError, subprocess.CalledProcessError):
+        return saved, None
+
+
+def in_submodules(at):
+    """How many commits of submodules have not been pushed or saved, as far as this clone knows."""
+    total = 0
+    for name, used in submodules(at):
+        if used:
+            inner = Path(at) / name
+            count = int(output("rev-list", "--count", "HEAD", "--not", "--remotes", "--tags", "--glob=refs/work/*", at=inner))
+            total += (0 if count and given(inner) else count) + in_submodules(inner)
+    return total
+
+
+def take(args):
+    main = own_checkout(args.repo)
+    need_commit(main)
+    project = Project(main)  # refuses before anything is made
+    who, notes, branch = need_person(main), Notes(main), args.branch
+    if not valid(branch):
+        raise Refused(f"{branch!r} cannot be the name of a branch.")
+    note = notes.read(branch)
+    if args.new and note:
+        raise Refused(f"{branch} has a note of {of(note)}. " + (f"It is done. To use this name again, ask the user about: forget {branch}" if note["state"] == "done"
+                                                             else "Take it without --new, or use another name."))
+    if note and not args.words:
+        mine = note["who"] == who
+        if not mine:
+            raise Refused(f"{branch} is the work of {of(note)}. Never go on with it by yourself. If the user says that you do, give their words with --words.")
+        if note["state"] != "handed-over":
+            raise Refused(f"{branch} is {note['state']}, in {note['place']['label']}. Only the user says that you go on with it. Then give their words with --words.")
+    folder = None if args.new else folder_of(main, branch)
+    if folder and not folder.exists():
+        raise Refused(is_gone(main, folder))
+    if not note and not args.new and not args.words:
+        raise Refused(f"{branch} has no note. {last_author(notes, branch)}If the user says that you go on with it, give their words with --words. To begin it, use --new.")
+    if not note:
+        notes.need_room(branch)
+    confirm_first(notes, who, args.confirm_first)
+    place = this_place()
+    text = note["text"] if note else ""
+    if note and amount(note["left"]) and not (folder and note["place"]["id"] == place["id"]):
+        text += f"\nWhen this branch was taken on {stamp()[:10]}, this was only in {note['place']['label']}: {amount(note['left'])}.\n"
+
+    def write():
+        data = {"state": "working", "since": stamp(), "words": args.words, "agent": args.who or "", "place": place,
+                "files": note["files"] if note else "", "left": only_in(folder, branch, notes, note["files"] if note else "")[1] if folder else [0, 0]}
+        notes.write(branch, data, text)
+    if folder:
+        source = looks(folder, branch, notes)
+        missing = differing(folder, note["files"]) if note and note["files"] else ""
+        if missing:
+            source += f".\nThe note has files that this folder does not have like that. They can be older or newer: {missing}"
+        with recorded(folder):
+            write()
+    else:
+        source, folder = new_worktree(main, notes, branch, note, args, write)
+    print(f"{branch}: {source}\nThe folder is {folder}")
+    if note:
+        print(f"\nThe note of {of(note)}, {note['saved'][:16]}:\n{text or '(no text yet)'}")
+    if folder != main:
+        share_data(project, main, folder)
+    clean_by_itself()
+
+
+def valid(branch):
+    try:
+        return output("check-ref-format", "--branch", branch) == branch
+    except subprocess.CalledProcessError:
+        return False
+
+
+def last_author(notes, branch):
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/{notes.remote}/{branch}"):
+        if output("rev-parse", "--verify", "--quiet", ref, at=notes.at, ok=(0, 1)):
+            address_, name, day = author_of(notes.at, ref, main_branch(notes.at, notes.remote))
+            return f"Its last commit is by {name} <{address_}>, {day}. "
+    return ""
+
+
+def forget(at, branch, commit, words):
+    """Delete the note of finished work on the server. This clone keeps what it knows of it."""
+    notes = Notes(at)
+    note = notes.read(branch)
+    if not note:
+        raise Refused(f"{branch} has no note.")
+    if note["who"] != need_person(at) and not words:
+        raise Refused(f"The note of {branch} is of {of(note)}. Delete it only when the user says so, and give their words with --words.")
+    if note["state"] != "done":
+        raise Refused(f"{branch} is {note['state']}, and not done.")
+    held = [line for line in notes.git("log", "--first-parent", "--format=%P", note["commit"]).splitlines() if len(line.split()) == 2]
+    if not commit:
+        print(f"{headline(branch, note)}\n    " + (f"It holds files without a commit, from {len(held)} save(s). They go too." if held else "It holds no files.")
+              + f"\nNothing is deleted. After the user's yes: forget {branch} --commit {note['commit']}")
+        return
+    if commit != note["commit"]:
+        raise Refused(f"The newest note of {branch} is another one: {note['commit']}. Look at it first.")
+    output("push", "--quiet", "--no-verify", "--no-recurse-submodules", f"--force-with-lease=refs/work/{branch}:{commit}", notes.url, f":refs/work/{branch}", at=at, env=reach(at))
+    print(f"deleted: the note of {branch}")
 
 
 # --- Worktrees
@@ -727,81 +924,56 @@ def marked(path):
     return ""
 
 
-def state_of(entry, path):
-    """The state that a record names. The address may have changed since, or may need a login that is not stored."""
-    names_ = entry["owner"], entry["project"], entry["stream"], path
-    try:
-        return State(entry["state"], *names_).load().data
-    except subprocess.CalledProcessError:
-        url = Project(path).own_url
-        if not url or url == entry["state"]:
-            raise
-        return State(url, *names_).load().data
+def common_folder(at):
+    """The Git folder that all worktrees of a clone share."""
+    return Path(output("rev-parse", "--path-format=absolute", "--git-common-dir", at=at))
 
 
-def reserve(state, session, path, kind="worktree", **more):
-    """Record a folder for one session, if no other active session of this place has it."""
+def reserve(path, kind="worktree", **more):
+    """Record a folder of this place, and mark it. A folder that is recorded keeps its record, but a copy can become a worktree."""
     path, place = Path(os.path.realpath(path)), this_place()["id"]
-    mine = {**state.key(), "session": session, "place": place, "main": str(main_checkout(path))}
+    main = str(main_checkout(path))
     my_folders()  # brings the paths up to date
 
-    def claims(folders):
-        return {key: one for key, one in folders.items() if Path(one["path"]) == path and one["place"] == place}
-
-    while True:
-        seen = claims(load("folders.json", {}))
-        for one in seen.values():
-            if one["kind"] == "copy" or all(one[k] == mine[k] for k in ("owner", "project", "stream", "session")):
-                continue
-            data = state_of(one, path)
-            if data and any(s["name"] == one["session"] and s["status"] != "done" for s in data["sessions"]):
-                raise Refused(f"{path} belongs to the session {one['session']} of the stream {one['stream']}. "
-                              "Work in a worktree of your own, or let that session end first.")
-
-        def change(folders, seen=seen):
-            if claims(folders) != seen:
-                return None  # another session was faster: look again
-            key = secrets.token_hex(4)
-            (git_folder(path) / MARKER).write_text(key, encoding="utf-8")
-            for old in seen:
-                folders.pop(old)
-            folders[key] = {"kind": kind, "path": str(path), **mine, "made": stamp(), **more}
-            return key
-        key = change_folders(change)
-        if key:
-            return key, seen
-
-
-def give_back(key, path, seen):
     def change(folders):
-        folders.pop(key, None)
-        folders.update(seen)
-    change_folders(change)
-    with contextlib.suppress(OSError, subprocess.CalledProcessError):
-        (git_folder(path) / MARKER).write_text(next(iter(seen), ""), encoding="utf-8")
+        seen = {key: one for key, one in folders.items() if Path(one["path"]) == path and one["place"] == place}
+        same = next((key for key, one in seen.items() if one["kind"] == kind and marked(path) == key), None)
+        if same:
+            return same, seen
+        key = secrets.token_hex(4)
+        (git_folder(path) / MARKER).write_text(key, encoding="utf-8")
+        for old in seen:
+            folders.pop(old)
+        folders[key] = {"kind": kind, "path": str(path), "place": place, "main": main, "made": stamp(), **more}
+        return key, seen
+    return change_folders(change)
 
 
-def record(state, args, path):
-    branch = output("branch", "--show-current", at=path)
-    if not branch:
-        raise Refused(f"{path} is on no branch. Make a branch for the work first.")
-    tree = {"folder": Path(path).name, "branch": branch,
-            "repository": label(address(path)) or Path(path).name}
-    session_of(state.same_run(args.run, running=True), args.session)
-    place = this_place()
-    key, seen = reserve(state, args.session, path)
-
-    def edit(data):
-        for one in data["sessions"]:
-            one["worktrees"] = [t for t in one["worktrees"] if t["id"] not in seen]
-        session_of(data, args.session)["worktrees"].append({"id": key, "place": place["id"], "since": now().isoformat(), **tree})
-        data["places"][place["id"]] = place["label"]
+def record(folder):
+    """Let clean look at this folder later. Main checkouts and submodules are never its business."""
     try:
-        state.change(args.run, edit, f"worktree for {args.session}", running=True)
+        return reserve(folder) if folder and git_folder(folder) != common_folder(folder) else None
+    except subprocess.CalledProcessError:
+        return None  # a broken folder does not stop a note
+
+
+@contextlib.contextmanager
+def recorded(folder):
+    """A record that goes away again when a later step fails."""
+    found = record(folder)
+    try:
+        yield
     except BaseException:
-        give_back(key, path, seen)
+        if found and found[0] not in found[1]:
+            key, seen = found
+
+            def change(folders):
+                folders.pop(key, None)
+                folders.update(seen)
+            change_folders(change)
+            with contextlib.suppress(OSError, subprocess.CalledProcessError):
+                (git_folder(folder) / MARKER).write_text(next(iter(seen), ""), encoding="utf-8")
         raise
-    print(f"{path} belongs to the session {args.session} ({key}).")
 
 
 def clone(there, here):
@@ -832,29 +1004,44 @@ def share_data(project, source, target):
 
 def own_checkout(repo):
     if output("rev-parse", "--show-superproject-working-tree", at=repo):
-        raise Refused(f"{repo} is a submodule. Use a checkout of its own repository.")
+        raise Refused(f"{repo} is a submodule, and gets no worktree of its own. Take the branch in a clone of its repository. Its server is {without_secret(address(repo))}")
     return main_checkout(repo)
 
 
-def bring(main, remote, branch):
+def bring(main, notes, branch):
     """Get a branch of the server, also when this clone does not follow it. Bring a local one up to date, or refuse when both have
     work. Say what it is, and if it is new here."""
+    remote = notes.remote
     here, there = f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}"
     local = output("for-each-ref", here, at=main)
-    if not remote or not output("ls-remote", remote, here, at=main, env=reach(main)):
+    pushed = notes.heads.get(branch, "")
+    fetched = "".join(output("ls-remote", remote, here, at=main, env=reach(main)).split()[:1]) if remote else ""
+    if not pushed and not fetched:
         return "a branch of this clone" if local else "", False
-    output("fetch", "--quiet", "--no-recurse-submodules", remote, f"+{here}:{there}", at=main, env=reach(main))
+    source = notes.url if pushed else remote
+    if pushed and fetched and pushed != fetched:  # pushes go to another address, and one of the two can be older
+        for where_ in (notes.url, remote):
+            output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", where_, here, at=main, env=reach(main))
+        if not beyond(main, [pushed], {fetched}):
+            source = remote
+        elif beyond(main, [fetched], {pushed}):
+            raise Refused(f"{remote} has two addresses, for fetch and for push, and {branch} has work of its own in each. Look at both, and ask the user.")
+    output("fetch", "--quiet", "--no-recurse-submodules", source, f"+{here}:{there}", at=main, env=reach(main))
     if not local:
         output("branch", "--no-track", branch, there, at=main)
-        output("config", f"branch.{branch}.remote", remote, at=main)
-        output("config", f"branch.{branch}.merge", here, at=main)
+        try:
+            output("config", f"branch.{branch}.remote", remote, at=main)
+            output("config", f"branch.{branch}.merge", here, at=main)
+        except BaseException:
+            output("update-ref", "-d", here, output("rev-parse", there, at=main), at=main)
+            raise
         return "the branch from the server", True
     ahead, behind = output("rev-list", "--left-right", "--count", f"{here}...{there}", at=main).split()
     if behind != "0" and ahead != "0":
         raise Refused(f"{branch} has commits here ({ahead}) and on the server ({behind}): both have work. Look at both, and ask the user.")
     if behind != "0":
         output("fetch", "--quiet", "--no-recurse-submodules", ".", f"{there}:{here}", at=main)
-    return "a branch of this clone, up to date with the server", False
+    return "a branch of this clone, " + (f"with {ahead} commit(s) that the server does not have" if ahead != "0" else "up to date with the server"), False
 
 
 def is_gone(main, path):
@@ -881,7 +1068,7 @@ def made(main, folder, *how):
     try:
         folder.mkdir()  # from here on it is ours: another session cannot make the same one
     except FileExistsError:
-        raise Refused(f"{folder} exists already. Look at it. To use it, use adopt; or give another --folder.") from None
+        raise Refused(f"{folder} exists already. Look at it. To use it, switch it to the branch; or give another --folder.") from None
     try:
         output("worktree", "add", "--quiet", *how, at=main)
         yield
@@ -893,94 +1080,114 @@ def made(main, folder, *how):
         raise
 
 
-def from_copy(main, remote, branch, ref):
-    """Look at a safety copy: what to say, its commit, and the commit of the local branch, which may move only if the copy has all of
-    its commits. Changes no branch."""
-    if not re.fullmatch(r"refs/archive/[^\s*?\[]+", ref) or not remote:
-        raise Refused(f"--safety-copy {ref}: give the full name that the notes have, refs/archive/<owner>/<date>/<name>")
-    url = address(main, "--push")
-    found = output("ls-remote", url, ref, at=main, env=reach(main)).split()
-    if not found:
-        raise Refused(f"The server {without_secret(url)} does not have {ref}.")
-    output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", url, ref, at=main, env=reach(main))
-    if not re.fullmatch(r"\S+ safety copy .*", output("log", "-1", "--format=%P %s", found[0], at=main)):
-        raise Refused(f"{ref} is not a safety copy of this program.")
+def changes(at, one, other):
+    """Each path that differs, with what the second one has there, as update-index wants it."""
+    parts = names(output("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", one, other, at=at))
+    return {name: f"{what.split()[1]} {what.split()[3]}" for what, name in zip(parts[::2], parts[1::2])}
+
+
+def from_files(main, notes, branch, saved):
+    """Look at files that were saved with a note: what to say, the commit of the local branch, where the branch starts, and its files.
+    The local branch may move only if nothing of it gets lost. Changes no branch."""
+    base = output("rev-parse", f"{saved}~1", at=main)
     local = output("for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}", at=main)
-    if local and beyond(main, [local], {found[0]}):
-        raise Refused(f"{branch} exists here with commits that the copy does not have. Look at them. To keep both, use --branch {branch}-2.")
-    there = output("ls-remote", remote, f"refs/heads/{branch}", at=main, env=reach(main)).split()
-    source = "from the safety copy. Files that had no commit have none again, and are staged"
-    if there and there[0] not in output("rev-list", found[0], at=main).split():
-        output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, there[0], at=main, env=reach(main))
-        source += f".\nThe server's branch is at {there[0]}, and the copy does not have that commit. "
-        if not beyond(main, commits(main, [f"{found[0]}~1"]), {there[0]}):
-            source += "The work went on there after this copy. Bring your files on top of the server's branch, and do not replace it"
-        else:
-            source += (f"This is so after a rebase or an amend, but also when somebody else worked on it. Compare: git range-diff {there[0]}...{branch}\n"
-                       f"Only if the copy has all of that work, push with --force-with-lease=refs/heads/{branch}:{there[0]}")
-    return source, found[0], local
+    there = "" if notes.alone else "".join(output("ls-remote", notes.url, f"refs/heads/{branch}", at=main, env=reach(main)).split()[:1])
+    if there:
+        output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", notes.url, there, at=main, env=reach(main))
+    went_on = there and there != base and not beyond(main, [base], {there})
+    if local and beyond(main, [local], {base, *([there] if went_on else [])}):
+        raise Refused(f"{branch} exists here with commits that the saved files do not have. Look at them. To keep both, give this one another name first: "
+                      f"git branch -m {branch} {branch}-2")
+    source = "as the note has it. Files that had no commit have none again, and are staged"
+    if not there and not notes.alone:
+        source += f". {no_branch(branch)}"
+    if went_on:
+        ours, theirs = changes(main, base, saved), changes(main, base, there)
+        source = "from the server's branch, which went on after the files were saved. Files that had no commit have none again, and are staged"
+        # also a file here where the branch has a folder, or the other way round
+        kept = {name for name in ours if name in theirs or below(name, theirs) or any(below(one, [name]) for one in theirs)}
+        both = listed(sorted(name for name in kept if theirs.get(name) != ours[name]), saved)
+        if both:
+            source += (f".\nThese were changed there too, so the folder has the server's version. The saved one can be older or newer: compare them, and bring "
+                       f"what is missing: {both}")
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**ENV, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+            output("read-tree", there, at=main, env=env)
+            output("update-index", "-z", "--index-info", at=main, env=env, text="".join(f"{what}\t{name}\0" for name, what in ours.items() if name not in kept))
+            return source, local, there, output("write-tree", at=main, env=env)
+    if there and beyond(main, [there], {base}):
+        source += (f".\nThe server's branch is at {there}, and the saved files do not have that commit. "
+                   f"This is so after a rebase or an amend, but also when somebody else worked on it. Compare: git range-diff {there}...{branch}\n"
+                   f"Only if this folder has all of that work, push with --force-with-lease=refs/heads/{branch}:{there}")
+    return source, local, base, saved
 
 
-def new(state, args):
-    session = session_of(state.same_run(args.run, running=True), args.session)
-    main = own_checkout(args.repo)
-    need_commit(main)
-    project = Project(main)  # refuses before anything is made
-    remote, branch = remote_of(main), args.branch
+def new_worktree(main, notes, branch, note, args, write):
+    """Make the worktree for a branch, and write its note. When a step fails, nothing of this is left."""
+    remote, here = notes.remote, f"refs/heads/{branch}"
+    if args.new and (output("for-each-ref", here, at=main) or branch in notes.heads or remote and output("ls-remote", remote, here, at=main, env=reach(main))):
+        raise Refused(f"The branch {branch} exists already. Take it without --new, or use another name.")
     folder = Path(args.folder).resolve() if args.folder else main.parent / f"{main.name}-{branch.split('/')[-1]}"
     if folder.exists():
-        raise Refused(f"{folder} exists already. Look at it. To use it, use adopt; or give another --folder.")
+        raise Refused(f"{folder} exists already. Look at it. To use it, switch it to the branch; or give another --folder.")
     if remote:
         output("fetch", "--quiet", "--no-recurse-submodules", remote, at=main, env=reach(main))
-    saved, local, created, moved = "", "", False, False
-    if args.safety_copy:
-        source, saved, local = from_copy(main, remote, branch, args.safety_copy)
+    saved, local, created, moved = note["files"] if note else "", "", False, False
+    if saved:
+        source, local, base, files = from_files(main, notes, branch, saved)
     else:
-        source, created = bring(main, remote, branch)
+        source, created = bring(main, notes, branch)
     try:
         if saved:  # the branch never gets the unfinished commit itself
             if not local:
-                output("branch", "--no-track", branch, f"{saved}~1", at=main)
+                output("branch", "--no-track", branch, base, at=main)
                 created = True
-            elif any(f"branch refs/heads/{branch}" in text.splitlines() for text in worktrees(main).values()):
-                raise Refused(f"{branch} is in use in another worktree. See: git worktree list")
             else:
                 moved = True  # before the step itself: a stop can come at any time, and the way back looks first
-                output("update-ref", f"refs/heads/{branch}", f"{saved}~1", local, at=main)  # only if nobody has moved it since
+                try:
+                    output("update-ref", f"refs/heads/{branch}", base, local, at=main)  # only if nobody has moved it since
+                except subprocess.CalledProcessError:
+                    moved = False
+                    raise
         if not source:
-            if not args.base and (label(address(main)), branch) in [(tree["repository"], tree["branch"]) for tree in session["worktrees"]]:
-                raise Refused(f"The session {args.session} has worked on {branch}, but the server does not have this branch. The work is only in "
-                              "the folder that show names, or in a safety copy. Tell the user. To begin the branch again, give --base.")
-            usual = output("symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD", at=main, ok=(0, 1, 128)) if remote else ""
-            base = args.base or usual or "HEAD"
+            if not args.new:
+                raise Refused(f"The server does not have {branch}, and this clone does not have it. " + (
+                    "To begin it, use --new." if not note else f"Its work is done. To use this name again, ask the user about: forget {branch}"
+                    if note["state"] == "done" else f"Its work was never pushed, or it has landed and the branch is deleted. Tell the user. If it is only in {note['place']['label']}, "
+                    f"save its files there, or push it. If it has landed: save --state done --branch {branch}, with their words."))
+            base = args.base or main_branch(main, remote)
+            if not base and notes.main:  # a clone of one branch
+                output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", notes.url, f"refs/heads/{notes.main}", at=main, env=reach(main))
+                base = notes.heads[notes.main]
+            base = base or "HEAD"
             output("branch", "--no-track", branch, base, at=main)
             created = True
             source = f"a new branch from {base}"
-        with made(main, folder, folder, branch):
+        if created and remote and remote != "origin":  # so that the folder knows its server too
+            output("config", f"branch.{branch}.remote", remote, at=main)
+        with made(main, folder, folder, branch), recorded(folder):
             if saved:
-                output("-c", "submodule.recurse=false", "read-tree", "--reset", "-u", saved, at=folder)
-            record(state, args, folder)
+                output("-c", "submodule.recurse=false", "read-tree", "--reset", "-u", files, at=folder)
+            write()
     except BaseException:
         if created:
             output("branch", "-D", branch, at=main)
         elif moved:  # back, unless another session has committed on it
-            output("update-ref", f"refs/heads/{branch}", local, output("rev-parse", f"{saved}~1", at=main), at=main, ok=(0, 128))
+            output("update-ref", f"refs/heads/{branch}", local, base, at=main, ok=(0, 128))
         raise
-    print(f"{branch}: {source}")
-    share_data(project, main, folder)
+    return source, folder
 
 
-def copy(state, args):
+def copy(args):
     if args.days < 0:
         raise Refused("--days needs a number of days from today")
-    session_of(state.same_run(args.run), args.session)
     main = own_checkout(args.repo)
     project = Project(main)  # refuses before anything is made
     commit = output("rev-parse", "--verify", f"{args.at}^{{commit}}", at=args.repo)
     folder = home() / "copies" / f"{main.name}-{secrets.token_hex(3)}"
     ends = (now() + timedelta(days=args.days)).isoformat(timespec="seconds")
     with made(main, folder, "--detach", folder, commit):
-        key, _ = reserve(state, args.session, folder, "copy", purpose=args.purpose, ends=ends)
+        key, _ = reserve(folder, "copy", purpose=args.purpose, ends=ends)
     print(f"{folder}\nA copy at {commit[:12]} for: {args.purpose}. When it is not needed any more: finish {key}")
     if output("status", "--porcelain", "-uall", at=args.repo):
         print("There are files without a commit, and the copy does not have them.")
@@ -990,7 +1197,7 @@ def copy(state, args):
 def finish(key):
     def change(folders):
         if key not in folders or folders[key]["kind"] != "copy":
-            raise Refused(f"There is no copy {key} at this place. A worktree ends with its session: session <name> --status done")
+            raise Refused(f"There is no copy {key} at this place. A worktree may go when its branch is done: save --state done")
         folders[key]["ends"] = stamp()
     change_folders(change)
     print("finished. clean --apply removes it, if nothing in it exists only there.")
@@ -1044,8 +1251,15 @@ def whole_tree(at, leave_out=()):
         output(*TRUE_STATUS, "add", "--all", "--", ":/", *left, at=at, env=env)
         listed = [line.split("\t", 1) for line in names(output("ls-files", "--stage", "-z", at=at, env=env)) if line.startswith("160000 ")]
         inner = {name: what.split()[1] for what, name in listed if not below(name, leave_out)}
-        used = {name for name, is_used in submodules(at) if is_used} if inner else set()
+        used, staged = {name for name, is_used in submodules(at) if is_used}, set()
+        for line in names(output("ls-files", "--stage", "-z", at=at)):  # not in use, so only the index knows if it has a new commit
+            what, name = line.split("\t", 1)
+            if what.startswith("160000") and name not in used and not below(name, leave_out) and not os.path.lexists(Path(at) / name / ".git"):
+                output("update-index", "--add", "--cacheinfo", f"160000,{what.split()[1]},{name}", at=at, env=env)
+                staged.add(name)
         for name, commit in inner.items():
+            if name in staged:
+                continue
             if name not in used and os.path.lexists(Path(at) / name / ".git"):
                 raise Refused(f"There is a repository in {name} that is not a submodule in use. Save it on its own, or use --leave-out {name}")
             now_ = output("rev-parse", "HEAD", at=Path(at) / name) if name in used else commit
@@ -1053,7 +1267,7 @@ def whole_tree(at, leave_out=()):
                 output("update-index", "--cacheinfo", f"160000,{now_},{name}", at=at, env=env)
         changes = names(output("diff-index", "--cached", "--no-renames", "--ignore-submodules=none", "-z", "HEAD", at=at, env=env))
         for line, name in zip(changes[::2], changes[1::2]):
-            if line.split()[1] == "160000" and line.split()[0] != ":160000" and name not in used:
+            if line.split()[1] == "160000" and line.split()[0] != ":160000" and name not in {*used, *staged}:
                 raise Refused(f"There is a repository in {name}, and Git would not save its files. Save it on its own, or use --leave-out {name}")
         return output("write-tree", at=at, env=env)
 
@@ -1113,7 +1327,27 @@ def on_servers(at):
         for url in {output("remote", "get-url", *how, remote, at=at) for how in ((), ("--push",))}:
             with contextlib.suppress(subprocess.CalledProcessError):
                 found |= on_server(at, remote, url)
-    return found
+    return found | given(at)
+
+
+def given(at):
+    """The commit of a shallow clone, if a server gives it. Such a clone does not know that the server's branches have it."""
+    if output("rev-parse", "--is-shallow-repository", at=at) != "true":
+        return set()
+    commit = output("rev-parse", "HEAD", at=at)
+    return {commit} if any(gives(output("remote", "get-url", one, at=at), commit) for one in output("remote", at=at).split()) else set()
+
+
+@functools.lru_cache(maxsize=None)
+def gives(url, commit):
+    """Asked from an empty repository, because Git does not ask for what it has."""
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            output("init", "--quiet", "--bare", empty)
+            output("fetch", "--quiet", "--depth=1", "--filter=tree:0", "--no-tags", url, commit, at=empty, env=reach(empty))
+        except subprocess.CalledProcessError:
+            return False
+    return True
 
 
 def history(at, head="HEAD"):
@@ -1133,8 +1367,22 @@ def beyond(at, wanted, known):
 
 def submodules(at):
     """Each direct submodule with its path, and whether it is in use."""
-    for line in output("submodule", "status", at=at).splitlines():
+    try:
+        lines = output("submodule", "status", at=at).splitlines()
+    except subprocess.CalledProcessError as error:
+        raise Refused(f"Git cannot list the submodules of {at}: {reason(error)}. Correct .gitmodules first.") from None
+    for line in lines:
         yield re.sub(r" \([^()]*\)$", "", line[1:].split(" ", 1)[1]), not line.startswith("-")
+
+
+def stores_in(modules):
+    """The names of the submodules whose history is in this folder."""
+    found = []
+    for top, folders, files in os.walk(modules):
+        if "HEAD" in files and "objects" in folders:
+            folders[:] = []
+            found.append(Path(top).relative_to(modules).as_posix())
+    return found
 
 
 def can_be_made_again(name, kinds, at=None):
@@ -1186,14 +1434,24 @@ def only_these(folder, name, shared):
     return bool(found) and all(below(one, shared) for one in found)
 
 
+def unfinished(at):
+    """The sign of a rebase, a merge or a similar step in this folder that is not finished."""
+    signs = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_LOG", "refs/worktree")
+    try:
+        own = git_folder(at)
+    except subprocess.CalledProcessError:
+        return ""  # what else is wrong there, others say
+    return next((sign for sign in signs if (own / sign).exists()), "")
+
+
 def only_here(at, project, main, inner="", removal=True):
     """Why the removal of this folder would lose something, or an empty text."""
     at, where = Path(at), f"the submodule {inner} has " if inner else ""
-    own = git_folder(at)
-    for sign in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "refs/worktree"):
-        if (own / sign).exists():
-            return f"{where}a step of Git that is not finished ({sign})"
-    known = on_servers(at) if inner else tips(at, "refs/archive")
+    own, step = git_folder(at), unfinished(at)
+    if step:
+        return f"{where}a step of Git that is not finished ({step})"
+    known = on_servers(at) if inner else saved_files(at)
+    known |= saved_files(at, known) if inner else set()
     used_stores = set()
     if inner and removal and (own / "worktrees").is_dir() and any((own / "worktrees").iterdir()):
         return f"{where}another worktree that needs it"
@@ -1205,11 +1463,9 @@ def only_here(at, project, main, inner="", removal=True):
                 return found
         elif (at / name).is_dir() and any((at / name).iterdir()):
             return f"{where}files in the folder of the submodule {name}, which is not in use"
-    for top, folders, files in os.walk(own / "modules") if removal else ():
-        if "HEAD" in files and "objects" in folders:
-            folders[:] = []
-            if Path(top) not in used_stores:
-                return f"{where}the history of a submodule that is not in use: {Path(top).relative_to(own / 'modules').as_posix()}"
+    for name in stores_in(own / "modules") if removal else ():
+        if own / "modules" / name not in used_stores:
+            return f"{where}the history of a submodule that is not in use: {name}"
     with new_index(at) as env:
         seen = names(output(*TRUE_STATUS, "status", "--porcelain", "-z", "--no-renames", "-uall", "--ignored=matching",
                             "--ignore-submodules=none", at=at, env=env))
@@ -1250,8 +1506,10 @@ def only_here(at, project, main, inner="", removal=True):
             return f"{where}a repository in {name}"
     if inner:  # its branches, tags and stashes are deleted with the worktree
         if beyond(at, {*commits(at, ["HEAD"]), *tips(at, "refs/heads", "refs/stash", "refs/tags")}, known):
-            return f"{where}a commit that its server does not have, or that server does not answer"
-    elif not output("for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/archive", at=at):
+            shallow = output("rev-parse", "--is-shallow-repository", at=at) == "true"
+            return (f"{where}a commit that its server does not have, or that server does not answer"
+                    + (", or this shallow clone cannot tell: git fetch --unshallow" if shallow else ""))
+    elif not output("for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/work", at=at):
         return "a commit that is on no branch"
     return ""
 
@@ -1325,8 +1583,10 @@ def is_link(path):
 @functools.lru_cache(maxsize=None)
 def links(folder):
     """Where the links in this folder lead to. One walk serves the whole clean-up."""
+    def closed(error):
+        raise RuntimeError(f"{error.filename} cannot be read, and can have a link into it")
     found = []
-    for top, names, files in os.walk(folder):
+    for top, names, files in os.walk(folder, onerror=closed):
         linked = [name for name in [*names, *files] if is_link(os.path.join(top, name))]
         for name in linked:
             path = os.path.join(top, name)
@@ -1352,25 +1612,36 @@ def reason(error):
     return (error.stderr or b"").decode("utf-8", "replace").strip()
 
 
-def stays(key, entry, states, apply):
+def goes_on(entry, path, known):
+    """Why the work in this folder is not over, or an empty text."""
+    if entry["kind"] == "copy":
+        return f"in use until {entry['ends'][:10]}: {entry['purpose']}" if datetime.fromisoformat(entry["ends"]) > now() else ""
+    branch = output("branch", "--show-current", at=path)
+    if not branch:
+        return "it is on no branch"
+    try:
+        server = entry["main"], remote_of(path)  # the main checkout, because this folder can go before the next one is looked at
+        if server not in known:
+            known[server] = None
+            known[server] = Notes(*server)
+        notes = known[server]
+        note = notes.read(branch) if notes else None
+        if notes and not note and notes.seen(branch):  # deleted on the server: what this clone saw last still counts
+            note = notes.read(branch, local=True)
+            if note["state"] != "done":
+                return f"the server has no note of {branch} any more, and the last one said {note['state']}"
+    except (subprocess.CalledProcessError, Refused, RuntimeError, ValueError, KeyError, OSError):
+        return f"the note of {branch} cannot be read"
+    if not notes:
+        return f"the note of {branch} cannot be read"
+    if not note:
+        return f"no note says that {branch} is done"
+    return "" if note["state"] == "done" else f"{branch} is {note['state']}"
+
+
+def stays(key, entry, known, apply):
     """Why a folder stays, or an empty text. Any doubt keeps it."""
     path = Path(entry["path"])
-    try:
-        if entry["kind"] == "copy":
-            if datetime.fromisoformat(entry["ends"]) > now():
-                return f"in use until {entry['ends'][:10]}: {entry['purpose']}"
-        else:
-            which = (entry["state"], entry["owner"], entry["project"], entry["stream"])
-            if which not in states:
-                states[which] = None
-                states[which] = state_of(entry, path)
-            if states[which] is None:
-                return "its state cannot be read"
-            session = next((s for s in states[which]["sessions"] if s["name"] == entry["session"]), None)
-            if session is None or session["status"] != "done":
-                return f"its session {entry['session']} is {session['status'] if session else 'not in the state'}"
-    except (subprocess.CalledProcessError, Refused, RuntimeError, ValueError, KeyError, OSError):
-        return "its state cannot be read"
     try:
         trees = worktrees(path)
         main = next(iter(trees))
@@ -1380,6 +1651,9 @@ def stays(key, entry, states, apply):
             return "it is not the recorded folder"
         if re.search(r"^locked", trees[path], re.M):
             return "it is locked"
+        why = goes_on(entry, path, known)
+        if why:
+            return why
         mount = foreign(path)
         if mount:
             return f"it has a mount or a junction: {mount}"
@@ -1389,7 +1663,7 @@ def stays(key, entry, states, apply):
         if lost or link:
             return lost or f"{link} links into it"
         return "a program works in it" if (apply or os.name != "nt") and in_use(path) else ""
-    except (subprocess.CalledProcessError, Refused, RuntimeError, OSError, ValueError) as error:
+    except (subprocess.CalledProcessError, Refused, RuntimeError, OSError, ValueError, KeyError) as error:
         return f"Git fails in it: {reason(error) if isinstance(error, subprocess.CalledProcessError) else error}"
 
 
@@ -1404,11 +1678,11 @@ def remove(key, path):
     kept = name_forgotten_commits(path, main, f"{plain(path.name)}-{key}")
     output("worktree", "remove", *force, path, at=main)
     change_folders(lambda folders: folders.pop(key, None))
-    print(f"{path}: removed. Its branch stays." + (f" {kept} older commit(s) are at refs/removed/{plain(path.name)}-{key}/" if kept else ""))
+    print(f"{path}: removed. No branch was deleted." + (f" {kept} older commit(s) are at refs/removed/{plain(path.name)}-{key}/" if kept else ""))
 
 
 def clean(apply):
-    folders, states = my_folders(), {}
+    folders, known = my_folders(), {}
     if not folders:
         print("No folder is recorded at this place.")
     for key, entry in folders.items():
@@ -1426,7 +1700,7 @@ def clean(apply):
             elif apply:
                 change_folders(lambda all_, key=key: all_.pop(key, None))
             continue
-        why = stays(key, entry, states, apply)
+        why = stays(key, entry, known, apply)
         if why or not apply:
             print(f"{path}: {f'stays, {why}' if why else 'can go'}")
             continue
@@ -1445,23 +1719,26 @@ def clean_by_itself():
             print(f"The clean-up stopped: {error}")
 
 
-# --- Safety copy
+# --- Files without a commit
 
-def safety_copy(owner, args):
-    top = Path(output("rev-parse", "--show-toplevel", at=args.repo))
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.name) or args.name.endswith((".", ".lock")) or ".." in args.name:
-        raise Refused(f"{args.name!r}: use letters, digits, points and hyphens")
-    need_commit(top)
+def with_files(top, branch, notes, args):
+    """Show what would be published with the files of this folder, or give the commit that holds them. The note leads to it, and no branch."""
     leave_out = [Path(os.path.normpath(name)).as_posix() for name in args.leave_out]
+    step = unfinished(top)
+    if step:
+        raise Refused(f"A step of Git is not finished in {top} ({step}). Finish it or take it back first. A note without --files is possible.")
+    modules, used_stores = git_folder(top) / "modules", set()
     for name, used in submodules(top):
-        found = only_here(top / name, Project(top), top, name, removal=False) if used else ""
-        if found:
-            raise Refused(f"{found}. First make a safety copy in {name}, on a branch of its own.")
-    ref, url = f"refs/archive/{owner}/{now().date()}/{args.name}", address(top, "--push")
-    if not url:
-        raise Refused("This checkout has no remote, or several and no origin.")
+        if used:
+            used_stores.add(git_folder(top / name))
+            found = only_here(top / name, Project(top), top, name, removal=False)
+            if found:
+                raise Refused(f"{found}. First push it, or save it in {name}, on a branch of its own: save --files.")
+        elif (top / name).is_dir() and any((top / name).iterdir()):
+            raise Refused(f"There are files in the folder of the submodule {name}, which is not in use. Look at them first.")
+    url = notes.url
     head = output("rev-parse", "HEAD", at=top)
-    mine = without([head], on_server(top, remote_of(top), url))
+    mine = without([head], on_server(top, notes.remote, url))
 
     def log(*how):
         return output("-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--stdin", "--diff-merges=first-parent", "--no-renames",
@@ -1472,7 +1749,7 @@ def safety_copy(owner, args):
     committed = names(log("--format=", "--name-only", "-z"))
     for name in leave_out:
         if any(below(one, [name]) for one in committed):
-            raise Refused(f"--leave-out {name}: it is in a commit that this server does not have, and a safety copy would publish that commit. Tell the user.")
+            raise Refused(f"--leave-out {name}: it is in a commit that this server does not have, and the saved files would publish that commit. Tell the user.")
         if not any(below(one, [name]) for one in names(output("ls-files", "-z", "--cached", "--others", at=top))):
             raise Refused(f"--leave-out {name}: there is no file or folder with exactly this name. Give the path from the top of the checkout.")
         if any(below(one, [name]) for one in changed):
@@ -1484,18 +1761,16 @@ def safety_copy(owner, args):
     print("\nCommits that this server does not have, with their messages and files:\n" + (history_ or "none"))
     parts = list(filtered(top, tree, leave_out))
     if parts:
-        print("\nGit does not keep all parts of these files, because of a filter or of line ends. The copy does not have these parts:\n" + "\n".join(parts))
+        print("\nGit does not keep all parts of these files, because of a filter or of line ends. The saved files do not have these parts:\n" + "\n".join(parts))
+    unused = [name for name in stores_in(modules) if modules / name not in used_stores]
+    if unused:
+        print(f"\nThis folder also has the history of submodules that are not in use. It is not saved: {', '.join(unused)}")
     if not args.push:
         print(f"\nNothing is pushed. Look for secrets and private data in all of this. Then repeat the command with --push {listed}")
-        return
+        return ""
     if args.push != listed:
         raise Refused(f"The files or commits have changed since the list. Look at the new list above, then use --push {listed}")
-    if output("ls-remote", url, ref, at=top, env=reach(top)):
-        raise Refused(f"{ref} exists already. A safety copy is never replaced: use another name, such as {args.name}-2.")
-    commit = output("commit-tree", tree, "-p", head, "-m", f"safety copy {args.name}, not finished", at=top)
-    output("push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", f"--force-with-lease={ref}:", url, f"{commit}:{ref}", at=top, env=reach(top))
-    output("update-ref", ref, commit, at=top)  # so that clean knows what is saved
-    print(f"\n{commit} {ref}\nin {repository_name(url)}")
+    return output("commit-tree", tree, "-p", head, "-m", f"files without a commit, for the note of {branch}", at=top)
 
 
 # --- Commands
@@ -1505,56 +1780,42 @@ def arguments(given):
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def command(name, text, stream=False, run=False):
+    def command(name, text, *inputs):
         one = commands.add_parser(name, help=text)
-        if stream:
-            one.add_argument("--stream", default="main")
-        if run:
-            one.add_argument("--stream", help="not needed: the run names its stream")
-            one.add_argument("--run", required=True, help="the name that take-over printed, such as main.3.a1b2c3")
+        for what in inputs:
+            one.add_argument(what, **{
+                "--as": {"dest": "who", "help": "agent and session, without names of accounts or machines"},
+                "--words": {"default": "", "help": WORDS_HELP},
+                "--confirm-first": {"action": "store_true", "help": "the user agrees to the first note here"},
+            }[what])
         return one
 
     command("start", "what a new session must know; changes nothing")
-    command("place", "the name of this place").add_argument("--name")
-    command("show", "one stream, or the saved state of one session", stream=True).add_argument("name", nargs="?")
-    one = command("take-over", "become the coordinator, with a new run", stream=True)
-    one.add_argument("--as", dest="who", required=True, help="agent and session, without names of accounts or machines")
-    one.add_argument("--words", default="", help=WORDS_HELP)
-    one.add_argument("--new", action="store_true", help="begin a stream")
-    one.add_argument("--same-project", action="store_true", help="the user says that the stream belongs to this project")
-    one.add_argument("--confirm-visible", action="store_true", help="the user knows who can read the state")
-    command("check", "may this run go on, push and merge?", run=True)
-    one = command("set", "change the state of a stream", run=True)
-    one.add_argument("--state", choices=STATES, required=True)
-    one.add_argument("--words", default="", help=WORDS_HELP)
-    one = command("session", "add or change a session", run=True)
-    one.add_argument("name")
-    one.add_argument("--task")
-    one.add_argument("--status", choices=STATUSES)
-    one = command("save", "save the state file of a session", run=True)
-    one.add_argument("name")
-    one.add_argument("file", help="the notes, or - to read them from the input")
-    one = command("new", "make a worktree for a session", run=True)
-    one.add_argument("session")
-    one.add_argument("--branch", required=True)
-    one.add_argument("--safety-copy", metavar="REF", help="take the work from this safety copy, refs/archive/...")
-    one.add_argument("--base", help="where a new branch starts; without it, the main branch of origin")
+    command("show", "the note of a branch").add_argument("branch", nargs="?")
+    one = command("take", "go on with a branch, or begin one", "--as", "--words", "--confirm-first")
+    one.add_argument("branch")
+    one.add_argument("--new", action="store_true", help="begin the branch")
+    one.add_argument("--base", help="where a new branch starts; without it, the main branch of the server")
     one.add_argument("--folder")
-    one = command("adopt", "record a worktree that exists", run=True)
-    one.add_argument("session")
-    one.add_argument("path")
-    one = command("copy", "make a copy for a review or a trial", run=True)
-    one.add_argument("session")
+    one = command("save", "save the note of the branch that you are on", "--as", "--words", "--confirm-first")
+    one.add_argument("file", nargs="?", help="the text of the note, or - to read it from the input; without it, the text stays")
+    one.add_argument("--state", choices=STATES)
+    one.add_argument("--branch", help="another branch than the one that you are on")
+    one.add_argument("--files", action="store_true", help="save also files without a commit; first it only lists them")
+    one.add_argument("--leave-out", action="append", default=[], metavar="PATH")
+    one.add_argument("--push", metavar="LIST", help="the name of the list that you have looked at")
+    command("check", "does this clone still have the work, and does it go on?")
+    one = command("copy", "make a copy for a review or a trial")
     one.add_argument("--purpose", required=True)
     one.add_argument("--at", default="HEAD")
     one.add_argument("--days", type=int, default=2)
     command("finish", "end a copy").add_argument("id")
     command("clean", "list the recorded folders that can go").add_argument("--apply", action="store_true")
-    one = command("safety-copy", "save files without a commit on the server")
-    one.add_argument("name")
-    one.add_argument("--leave-out", action="append", default=[], metavar="PATH")
-    one.add_argument("--push", metavar="LIST", help="the name of the list that you have looked at")
-    for name in ("new", "copy", "safety-copy"):
+    one = command("forget", "delete the note of a branch that is done", "--words")
+    one.add_argument("branch")
+    one.add_argument("--commit", help="the note that you have looked at")
+    command("place", "the name of this place").add_argument("--name")
+    for name in ("start", "show", "take", "save", "check", "copy", "forget"):
         commands.choices[name].add_argument("--repo", default=".", type=lambda path: Path(path).resolve())
     return parser.parse_args(given)
 
@@ -1564,45 +1825,17 @@ def main(given):
     if args.command == "place":
         place = this_place(args.name)
         print(f"{place['label']} ({place['id']})")
-        return
-    if args.command == "finish":
-        return finish(args.id)
-    if args.command == "clean":
+    elif args.command == "finish":
+        finish(args.id)
+    elif args.command == "clean":
         clean(args.apply)
-        return
-    where = args.path if args.command == "adopt" else getattr(args, "repo", None) or Path.cwd()
-    project = Project(Path.cwd())  # it says where the state is, also for a worktree of another repository
-    if args.command == "safety-copy" or not project.url:
-        project = Project(Path(where).resolve())
-    owner = setting("work.owner", at=project.top).lower()
-    if args.command == "start":
-        return start(project, owner)
-    if not owner:
-        raise Refused("This account has no owner name. Ask the user for the name that they use in all their environments, "
-                      "then: git config --global work.owner <name>")
-    if not NAME.fullmatch(owner):
-        raise Refused(f"work.owner is {owner!r}: use lower-case letters, digits and hyphens")
-    if args.command == "safety-copy":
-        return safety_copy(owner, args)
-    if not project.url:
-        raise Refused("This folder does not say where the state is. Go into a checkout of the project, or set work.state.")
-    run = getattr(args, "run", None)
-    if run is not None and not RUN.fullmatch(run):
-        raise Refused(f"--run {run}: give the name that take-over printed, such as main.3.a1b2c3")
-    if run and args.stream not in (None, run.split(".")[0]):
-        raise Refused(f"The run {run} is not of the stream {args.stream}.")
-    state = State(project.url, owner, project.name, run.split(".")[0] if run else args.stream, project.top).load()
-    if args.command == "check":
-        print(f"Run {run_name(state.stream, state.same_run(args.run, running=True))} is the current one, and the work is running.")
-    elif args.command == "adopt":
-        record(state, args, Path(output("rev-parse", "--show-toplevel", at=args.path)))
-    elif args.command == "take-over":
-        take_over(state, args, project)
-        clean_by_itself()
     else:
-        {"show": show, "new": new, "copy": copy, "set": set_state, "session": set_session, "save": save}[args.command](state, args)
-        if args.command == "save":
-            clean_by_itself()
+        project = Project(args.repo)
+        if not project.top:
+            raise RuntimeError(f"{args.repo} is no checkout, so it does not say where notes are. There may be some: run this again in a checkout.")
+        {"start": lambda: start(project.top), "show": lambda: show(project.top, args.branch), "check": lambda: check(project.top),
+         "take": lambda: take(args), "save": lambda: save(args), "copy": lambda: copy(args),
+         "forget": lambda: forget(project.top, args.branch, args.commit, args.words)}[args.command]()
 
 
 def run(given):
@@ -1615,7 +1848,7 @@ def run(given):
     except subprocess.CalledProcessError as error:
         print(f"Git failed: {reason(error)}", file=sys.stderr)
         return 1
-    except (RuntimeError, OSError, Moved) as error:
+    except (RuntimeError, OSError) as error:
         print(f"Not done: {error}", file=sys.stderr)
         return 1
     return 0
@@ -1623,6 +1856,6 @@ def run(given):
 
 if __name__ == "__main__":
     listen()
-    for stream_ in (sys.stdout, sys.stderr):
-        stream_.reconfigure(encoding="utf-8", errors="backslashreplace")
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(run(sys.argv[1:]))
