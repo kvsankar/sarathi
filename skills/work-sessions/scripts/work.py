@@ -1104,14 +1104,16 @@ def from_files(main, notes, branch, saved):
     if went_on:
         ours, theirs = changes(main, base, saved), changes(main, base, there)
         source = "from the server's branch, which went on after the files were saved. Files that had no commit have none again, and are staged"
-        both = listed(sorted(name for name in ours if theirs.get(name, ours[name]) != ours[name]), saved)
+        # also a file here where the branch has a folder, or the other way round
+        kept = {name for name in ours if name in theirs or below(name, theirs) or any(below(one, [name]) for one in theirs)}
+        both = listed(sorted(name for name in kept if theirs.get(name) != ours[name]), saved)
         if both:
             source += (f".\nThese were changed there too, so the folder has the server's version. The saved one can be older or newer: compare them, and bring "
                        f"what is missing: {both}")
         with tempfile.TemporaryDirectory() as folder:
             env = {**ENV, "GIT_INDEX_FILE": str(Path(folder) / "index")}
             output("read-tree", there, at=main, env=env)
-            output("update-index", "-z", "--index-info", at=main, env=env, text="".join(f"{what}\t{name}\0" for name, what in ours.items() if name not in theirs))
+            output("update-index", "-z", "--index-info", at=main, env=env, text="".join(f"{what}\t{name}\0" for name, what in ours.items() if name not in kept))
             return source, local, there, output("write-tree", at=main, env=env)
     if there and beyond(main, [there], {base}):
         source += (f".\nThe server's branch is at {there}, and the saved files do not have that commit. "
@@ -1504,7 +1506,9 @@ def only_here(at, project, main, inner="", removal=True):
             return f"{where}a repository in {name}"
     if inner:  # its branches, tags and stashes are deleted with the worktree
         if beyond(at, {*commits(at, ["HEAD"]), *tips(at, "refs/heads", "refs/stash", "refs/tags")}, known):
-            return f"{where}a commit that its server does not have, or that server does not answer"
+            shallow = output("rev-parse", "--is-shallow-repository", at=at) == "true"
+            return (f"{where}a commit that its server does not have, or that server does not answer"
+                    + (", or this shallow clone cannot tell: git fetch --unshallow" if shallow else ""))
     elif not output("for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/work", at=at):
         return "a commit that is on no branch"
     return ""
