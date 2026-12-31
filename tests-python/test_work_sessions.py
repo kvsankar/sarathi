@@ -1590,7 +1590,113 @@ class ThirdReview(WithClones):
         self.push_files(folder)
         self.git(folder, "branch", "-m", "work/new", env=self.mac)
         self.assertIn("only in this folder: 1 commit", self.save(folder))
+        self.save(folder, "--state", "done", "--branch", "work/x")
+        self.assertRegex(self.work(self.mac, folder, "show", "work/x"), "work/x: done")
 
+
+
+class FourthReview(WithClones):
+    """Faults that a user met while following the instructions."""
+
+    def shallow(self):
+        """A pushed branch with a submodule at an older commit, from a clone with one commit only."""
+        self.fill_plans()
+        url = (self.root / "team/plans.git").as_uri()
+        self.git(self.one, "submodule", "add", "-q", url, "sub", env=self.mac)
+        self.commit(self.one, "sub", self.mac)
+        self.git(self.one, "push", "-q", "origin", "main", env=self.mac)
+        for text in ("two", "three"):
+            self.git(self.root / "places/filler/plans", "commit", "-q", "--allow-empty", "-m", text, env=self.mac)
+        self.git(self.root / "places/filler/plans", "push", "-q", "origin", "HEAD:main", env=self.mac)
+        folder = self.branch_with_a_commit()
+        self.git(folder, "submodule", "update", "-q", "--init", "--depth", "1", env=self.mac)
+        self.assertEqual("true", self.git(folder / "sub", "rev-parse", "--is-shallow-repository", env=self.mac).strip())
+        return folder, folder / "sub"
+
+    def test_a_commit_that_the_server_of_a_shallow_submodule_has(self):  # [WS-43, WS-47]
+        folder, _ = self.shallow()
+        self.assertNotIn("only in this folder", self.save(folder))
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "loose.txt").unlink()
+        self.save(folder, "--state", "done")
+        self.clean("--apply")
+        self.assertFalse(folder.exists())
+
+    def test_an_own_commit_in_a_shallow_submodule(self):  # [WS-43, WS-47]
+        folder, sub = self.shallow()
+        self.git(sub, "commit", "-q", "--allow-empty", "-m", "mine", env=self.mac)
+        self.assertIn("only in this folder", self.save(folder))
+        self.assertIn("sub", self.work(self.mac, folder, "save", "--files", code=3))
+        self.save(folder, "--state", "done")
+        self.clean("--apply")
+        self.assertTrue(folder.exists())
+
+    def went_on(self):
+        """Files saved with a note, and after that two newer versions of one of them in commits. The server has the first."""
+        folder = self.branch_with_a_commit()
+        (folder / "n.txt").write_text("v1", encoding="utf-8")
+        (folder / "scratch.txt").write_text("s", encoding="utf-8")
+        self.push_files(folder)
+        for text in ("v2", "v3"):
+            (folder / "n.txt").write_text(text, encoding="utf-8")
+            self.git(folder, "add", "n.txt", env=self.mac)
+            self.git(folder, "commit", "-qm", text, env=self.mac)
+            if text == "v2":
+                self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        self.save(folder)
+        self.assertNotEqual("", self.files_of())
+        return folder
+
+    def test_a_new_folder_starts_at_the_newer_branch_of_the_server(self):  # [WS-28]
+        self.went_on()
+        env, two = self.other()
+        text = self.work(env, two, "take", "work/x", "--words", "go")
+        there = two.parent / "app-x"
+        self.assertEqual("v2", (there / "n.txt").read_text(encoding="utf-8"))
+        self.assertEqual("A  scratch.txt", self.git(there, "status", "--porcelain", env=env).strip())
+        self.assertRegex(text, r"changed there too.*: n\.txt\.")
+        self.assertRegex(text, r"git show \w+:<path>")
+        self.assertEqual("", self.git(there, "rev-list", "HEAD...origin/work/x", env=env).strip())
+
+    def test_a_local_branch_that_is_like_the_newer_one_of_the_server(self):  # [WS-28]
+        self.went_on()
+        env, two = self.other()
+        self.git(two, "branch", "-q", "work/x", "origin/work/x", env=env)
+        self.work(env, two, "take", "work/x", "--words", "go")
+        self.assertEqual("v2", (two.parent / "app-x/n.txt").read_text(encoding="utf-8"))
+
+    def test_a_deleted_file_that_was_saved_is_deleted_on_the_newer_branch_too(self):  # [WS-28]
+        folder = self.branch_with_a_commit()
+        (folder / "own.txt").unlink()
+        self.push_files(folder)
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "more", env=self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        env, two = self.other()
+        self.work(env, two, "take", "work/x", "--words", "go")
+        there = two.parent / "app-x"
+        self.assertEqual("D  own.txt", self.git(there, "status", "--porcelain", env=env).strip())
+        self.assertEqual("more", self.git(there, "log", "-1", "--format=%s", env=env).strip())
+
+    def test_the_push_that_replaces_a_rewritten_branch(self):  # [WS-28]
+        folder = self.branch_with_a_commit()
+        there = self.git(folder, "rev-parse", "HEAD", env=self.mac)
+        self.git(folder, "commit", "-q", "--amend", "-m", "better", env=self.mac)
+        (folder / "loose.txt").write_text("x", encoding="utf-8")
+        self.push_files(folder)
+        env, two = self.other()
+        text = self.work(env, two, "take", "work/x", "--words", "go")
+        self.assertIn(f"--force-with-lease=refs/heads/work/x:{there}", text)
+        self.assertEqual("better", self.git(two.parent / "app-x", "log", "-1", "--format=%s", env=env))
+
+    def test_a_failed_take_leaves_a_local_branch_where_it_was(self):  # [WS-25]
+        self.went_on()
+        env, two = self.other()
+        self.git(two, "branch", "-q", "work/x", "origin/work/x~1", env=env)
+        before = self.git(two, "rev-parse", "work/x", env=env)
+        self.failing_hook(two)
+        self.work(env, two, "take", "work/x", "--words", "go", code=1)
+        self.assertEqual(before, self.git(two, "rev-parse", "work/x", env=env))
 
 
 class Cleaning(WithClones):

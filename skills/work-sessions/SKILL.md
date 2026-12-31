@@ -62,11 +62,12 @@ The first note of a person in a repository needs a yes of the user. The command 
 ## While You Work
 
 - **Save the note** at the end of every turn that changed something: `work save <file>`, or `work save -` to give the text
-  as input. A file with the text belongs outside the
-  checkout. A usage limit can stop you without a warning. [references/pause.md](references/pause.md) says what a note
-  contains.
+  as input. Keep a file with the text outside the checkout. A usage limit can stop you without a warning.
+  [references/pause.md](references/pause.md) says what a note contains.
 - **Before each push and merge, and after a break,** run `work check`. If it says "Stop", another session has taken the
   branch: change nothing, and tell the user.
+- **After `git branch -m`,** save a note with its text under the new name. Then set the old one to done:
+  `work save --state done --branch <old name>`.
 - **On the main branch,** make a branch for the work first. A study without a commit needs one too.
 
 ## Several Branches Or Repositories
