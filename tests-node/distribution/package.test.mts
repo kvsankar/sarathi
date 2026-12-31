@@ -81,7 +81,7 @@ test("assembly is deterministic and contains the complete runtime layout", async
     "bundle/manifest.json",
   ];
   for (const path of required) await access(resolve(ROOT, path));
-  // work-sessions needs Python, which the npm package does not carry.
+  // The independent skills need Python, which the npm package does not carry.
   assert.deepEqual(await readdir(resolve(ROOT, "bundle/skills")), ["sarathi"]);
 
   const before = await readFile(resolve(ROOT, "bundle/manifest.json"), "utf8");
