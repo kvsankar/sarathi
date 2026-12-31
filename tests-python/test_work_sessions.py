@@ -1627,7 +1627,7 @@ class FourthReview(WithClones):
         folder, sub = self.shallow()
         self.git(sub, "commit", "-q", "--allow-empty", "-m", "mine", env=self.mac)
         self.assertIn("only in this folder", self.save(folder))
-        self.assertIn("sub", self.work(self.mac, folder, "save", "--files", code=3))
+        self.assertRegex(self.work(self.mac, folder, "save", "--files", code=3), "sub.*git fetch --unshallow")
         self.save(folder, "--state", "done")
         self.clean("--apply")
         self.assertTrue(folder.exists())
@@ -1677,6 +1677,20 @@ class FourthReview(WithClones):
         there = two.parent / "app-x"
         self.assertEqual("D  own.txt", self.git(there, "status", "--porcelain", env=env).strip())
         self.assertEqual("more", self.git(there, "log", "-1", "--format=%s", env=env).strip())
+
+    def test_a_saved_file_where_the_newer_branch_has_a_folder(self):  # [WS-28]
+        folder = self.branch_with_a_commit()
+        (folder / "docs").write_text("mine", encoding="utf-8")
+        self.push_files(folder)
+        (folder / "docs").unlink()
+        (folder / "docs").mkdir()
+        (folder / "docs/r.txt").write_text("r", encoding="utf-8")
+        self.commit(folder, "docs", self.mac)
+        self.git(folder, "push", "-q", "origin", "work/x", env=self.mac)
+        env, two = self.other()
+        text = self.work(env, two, "take", "work/x", "--words", "go")
+        self.assertRegex(text, "changed there too.*: docs[.]")
+        self.assertEqual("", self.git(two.parent / "app-x", "status", "--porcelain", env=env))
 
     def test_the_push_that_replaces_a_rewritten_branch(self):  # [WS-28]
         folder = self.branch_with_a_commit()
