@@ -48,7 +48,7 @@ class Case(unittest.TestCase):
 
     def git(self, where, *args, env=None):
         return subprocess.run(["git", *args], cwd=where, env=env or {**self.base, **getattr(self, "seed_env", {})},
-                              capture_output=True, text=True, check=True).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
     def clone(self, name, env, of="app"):
         self.seed_env = env
