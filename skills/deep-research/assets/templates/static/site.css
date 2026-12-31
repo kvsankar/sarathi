@@ -1,0 +1,1638 @@
+@charset "utf-8";
+/* research corpus — offline static styles */
+
+:root {
+  color-scheme: light;
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f3f1ec;
+  --text: #1d1c1a;
+  --text-dim: #5d5a54;
+  --text-faint: #8a867e;
+  --line: #e0ddd6;
+  --line-strong: #cbc7bd;
+  --accent: #8a5a2b;
+  --accent-soft: #f0e6da;
+  --link: #7a4a1f;
+  --code-bg: #f5f2ec;
+  --max: 76ch;
+  /* Layout widths. site.js sets them on <html> from the reader's
+     drags; these are the defaults. */
+  --side-w: 270px;
+  --doc-w: var(--max);
+  --toc-w: 196px;
+  /* Heights of the sticky rows: the top bar, then the breadcrumbs. */
+  --bar-h: 54px;
+  --crumbs-h: 42px;
+  /* Vertical spacing. A site built from this theme sets its own values on
+     :root in a stylesheet loaded after this file to make its pages denser
+     or looser; with these defaults the pages lay out as they did before the
+     properties existed. */
+  --line-height: 1.65;
+  --content-top: 6px;
+  --content-top-narrow: 14px;
+  --h1-margin-bottom: 6px;
+  --meta-margin-bottom: 22px;
+  --h2-margin-top: 36px;
+  --h2-margin-bottom: 10px;
+  --h3-margin-top: 26px;
+  --h3-margin-bottom: 8px;
+  --h4-margin-top: 20px;
+  --h4-margin-bottom: 6px;
+  --p-margin-top: 1em;
+  --p-margin-bottom: 1em;
+  --list-margin-top: 1em;
+  --list-margin-bottom: 1em;
+  --li-margin: 4px;
+  --summary-margin-bottom: 28px;
+  --blockquote-margin: 18px;
+  --pre-margin: 16px;
+  --math-margin: 14px;
+  --table-margin: 18px;
+  --table-line-height: var(--line-height);
+  --cell-padding: 7px 11px;
+  --figure-margin: 28px;
+  --hr-margin: 32px;
+  --toc-margin-bottom: 26px;
+  --block-margin: 18px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16151a;
+  --surface: #1d1c22;
+  --surface-2: #26242c;
+  --text: #eceaf0;
+  --text-dim: #b3afbb;
+  --text-faint: #85818e;
+  --line: #33313b;
+  --line-strong: #45424f;
+  --accent: #d9a066;
+  --accent-soft: #33291f;
+  --link: #e0ac74;
+  --code-bg: #232128;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #16151a;
+    --surface: #1d1c22;
+    --surface-2: #26242c;
+    --text: #eceaf0;
+    --text-dim: #b3afbb;
+    --text-faint: #85818e;
+    --line: #33313b;
+    --line-strong: #45424f;
+    --accent: #d9a066;
+    --accent-soft: #33291f;
+    --link: #e0ac74;
+    --code-bg: #232128;
+  }
+}
+
+* { box-sizing: border-box; }
+
+/* An in-page link (a citation, a ToC entry, a footnote) lands below the
+   sticky top bar rather than under it. */
+html { scroll-padding-top: calc(var(--bar-h) + 12px); }
+@media (min-width: 861px) {
+  /* The breadcrumbs stick under the top bar too. */
+  html { scroll-padding-top: calc(var(--bar-h) + var(--crumbs-h) + 12px); }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/var(--line-height) -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.skip {
+  position: absolute; left: -9999px;
+}
+.skip:focus {
+  left: 8px; top: 8px; z-index: 50; background: var(--surface);
+  padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px;
+}
+
+/* ---- top bar ---- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 12px;
+  box-sizing: border-box; height: var(--bar-h);
+  padding: 0 18px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 650; letter-spacing: -0.01em; color: var(--text);
+  font-size: 15px;
+}
+.brand:hover { text-decoration: none; color: var(--accent); }
+.navtoggle, .themetoggle {
+  font: inherit; font-size: 13px;
+  background: var(--surface-2); color: var(--text-dim);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 10px; cursor: pointer;
+}
+.navtoggle { order: -1; }
+.themetoggle { margin-left: auto; }
+
+/* ---- layout ---- */
+/* The columns are named areas, so the resize handles site.js inserts take no
+   room and the page lays out the same with no script. The whole layout is
+   only as wide as its columns and sits in the middle of a wide window. */
+.layout {
+  display: grid;
+  grid-template-columns: var(--side-w) 0 minmax(0, 1fr);
+  grid-template-areas: "side gut main";
+  gap: 0;
+  align-items: start;
+  max-width: calc(var(--side-w) + 52px + var(--doc-w) + 30px + var(--toc-w));
+  margin: 0 auto;
+}
+.layout > .sidebar { grid-area: side; }
+.layout > main { grid-area: main; }
+/* Hidden navigation takes its column with it. (Not by zeroing --side-w,
+   which a reader's width set on <html> would override.) */
+html.nav-collapsed .layout {
+  grid-template-columns: 0 0 minmax(0, 1fr);
+  max-width: calc(52px + var(--doc-w) + 30px + var(--toc-w));
+}
+html.nav-collapsed .sidebar,
+html.nav-collapsed .layout > .gutter { display: none; }
+
+/* ---- resize handles ---- */
+.gutter {
+  position: sticky; top: var(--bar-h); z-index: 5;
+  grid-area: gut;
+  width: 11px; margin-left: -5px;
+  height: calc(100vh - var(--bar-h));
+  cursor: col-resize; touch-action: none;
+  background: transparent;
+}
+.gutter::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 3px;
+  border-radius: 2px; background: transparent; transition: background 0.15s;
+}
+.gutter:hover::after, .gutter:focus-visible::after, .gutter.drag::after {
+  background: var(--accent);
+}
+.gutter:focus { outline: none; }
+html.resizing, html.resizing * { cursor: col-resize !important; user-select: none !important; }
+
+.sidebar {
+  position: sticky; top: var(--bar-h);
+  max-height: calc(100vh - var(--bar-h));
+  overflow-y: auto;
+  padding: 22px 14px 60px 18px;
+  border-right: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.sidebar ul { list-style: none; margin: 0; padding: 0 0 0 12px; }
+.sidebar > ul { padding-left: 0; }
+.sidebar li { margin: 1px 0; }
+.sidebar a {
+  display: block; padding: 3px 8px; border-radius: 5px;
+  color: var(--text-dim); line-height: 1.4;
+}
+.sidebar a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+.sidebar a.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sidebar .sec > a { color: var(--text); font-weight: 600; margin-top: 10px; }
+
+/* The right padding matches the navigation's left, so a centred layout
+   looks centred. */
+main {
+  padding: 0 18px 90px 34px;
+  min-width: 0;
+}
+
+/* ---- breadcrumbs: same hairline-and-micro-label idiom as the ToC below ---- */
+/* On a desktop the trail sticks under the top bar: it spans the
+   column's padding with the page colour so text scrolls out of sight under
+   it, and stays one line, cutting the current page's title short. */
+.crumbs {
+  position: sticky; top: var(--bar-h); z-index: 10;
+  box-sizing: border-box; height: var(--crumbs-h);
+  margin: 0 -18px var(--content-top) -34px; padding: 14px 18px 0 34px;
+  background: var(--bg);
+}
+.crumbs .crumblist { flex-wrap: nowrap; }
+.crumbs .crumblist li { flex: none; }
+.crumbs .crumblist li:last-child {
+  display: block; flex: 0 1 auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.crumblist {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  font-size: 12.5px; line-height: 1.5; color: var(--text-faint);
+}
+.crumblist li { display: flex; align-items: baseline; min-width: 0; }
+.crumblist li + li::before {
+  content: "/"; color: var(--line-strong); padding: 0 7px; flex: none;
+}
+.crumblist a { color: var(--text-faint); text-decoration: none; }
+.crumblist a:hover { color: var(--link); text-decoration: underline; }
+.crumblist [aria-current="page"] { color: var(--text-dim); }
+
+.doc { max-width: var(--doc-w); }
+.doctitle {
+  font-size: 30px; line-height: 1.2; letter-spacing: -0.02em;
+  margin: 0 0 var(--h1-margin-bottom);
+}
+
+.metablock {
+  display: flex; flex-wrap: wrap; gap: 6px 14px;
+  font-size: 12.5px; color: var(--text-faint);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px; margin-bottom: var(--meta-margin-bottom);
+}
+.metablock .tag {
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 1px 9px; color: var(--text-dim);
+}
+.metablock .status-draft { color: var(--accent); }
+
+/* ---- prose ---- */
+.doc h2 {
+  font-size: 21px; letter-spacing: -0.01em;
+  margin: var(--h2-margin-top) 0 var(--h2-margin-bottom);
+  padding-bottom: 5px; border-bottom: 1px solid var(--line);
+}
+.doc h3 { font-size: 17px; margin: var(--h3-margin-top) 0 var(--h3-margin-bottom); }
+.doc h4 { font-size: 15px; margin: var(--h4-margin-top) 0 var(--h4-margin-bottom); color: var(--text-dim); }
+/* Paragraphs and lists keep the browser's margins by default. The rules have
+   no specificity, so every other rule for a paragraph or list still wins, as
+   it did over the browser's own. A list inside a list has none, as in the
+   browser. */
+:where(.doc p) { margin-block: var(--p-margin-top) var(--p-margin-bottom); }
+:where(.doc ul, .doc ol) { margin-block: var(--list-margin-top) var(--list-margin-bottom); }
+:where(.doc :is(dir, dl, menu, ol, ul) :is(dir, menu, ol, ul)) { margin-block: 0; }
+.doc p, .doc li { color: var(--text); }
+.doc li { margin: var(--li-margin) 0; }
+.doc blockquote {
+  margin: var(--blockquote-margin) 0; padding: 2px 16px;
+  border-left: 3px solid var(--line-strong); color: var(--text-dim);
+}
+/* The ring is an inset shadow rather than a border, and there is no vertical
+   padding or line-height of its own, because either would make a line that
+   contains inline code taller than a line that does not and leave the
+   paragraph unevenly spaced. */
+.doc code {
+  /* A long name breaks, rather than widen the page on a phone. */
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 4px; padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+.doc pre {
+  background: var(--code-bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 13px; margin: var(--pre-margin) 0;
+  overflow-x: auto;
+  font-size: 12.5px; line-height: 1.45;
+}
+.doc pre code {
+  background: none; box-shadow: none; padding: 0;
+  font-size: inherit; line-height: inherit;
+}
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: var(--hr-margin) 0; }
+
+.tablewrap, .doc table { display: block; overflow-x: auto; max-width: 100%; }
+.doc table { border-collapse: collapse; font-size: 14px; margin: var(--table-margin) 0; }
+/* The figure index: each row shows the picture at a fixed
+   width beside its details. */
+.doc table.figindex { display: table; width: 100%; }
+.figindex td { vertical-align: top; }
+.figindex .figcell { width: 55%; }
+.figindex .figcell figure { margin: 22px 0 4px; }
+.figindex .figtitle { margin: 0 0 4px; font-weight: 600; }
+.figindex .figcap { margin: 0; }
+.figindex .figcap p { margin: 0; }
+.figindex .figcap.clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  line-clamp: 3; overflow: hidden;
+}
+.figindex .figcap.clamp.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.figmore { color: var(--text-faint); margin-left: -4px; }
+.figmore:hover { color: var(--text); }
+.figindex .figfacts { margin: 6px 0 0; font-size: 12.5px; color: var(--text-dim); }
+@media (max-width: 640px) {
+  .doc table.figindex, .figindex tbody, .figindex tr, .figindex td { display: block; width: auto; }
+  .figindex thead { display: none; }
+  .figindex tr { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+}
+.doc th, .doc td {
+  border: 1px solid var(--line); padding: var(--cell-padding); text-align: left; vertical-align: top;
+  line-height: var(--table-line-height);
+}
+.doc th { background: var(--surface-2); font-weight: 600; }
+
+.doc img { max-width: 100%; height: auto; border-radius: 6px; }
+
+/* ---- toc ---- */
+/* ---- page contents, in a sticky rail beside the prose ---- */
+.colwrap { display: block; }
+/* The first column is the prose measure, not all the room going, so the rail
+   sits beside the text rather than out at the edge of the window. */
+.colwrap.has-toc {
+  display: grid;
+  grid-template-columns: minmax(0, var(--doc-w)) 0 var(--toc-w);
+  grid-template-areas: "doc gut toc";
+  column-gap: 15px;
+  justify-content: start;
+  align-items: start;
+}
+.colwrap.has-toc > .doc { grid-area: doc; }
+.colwrap.has-toc > .toc-rail { grid-area: toc; }
+.colwrap > .gutter {
+  top: calc(var(--bar-h) + var(--crumbs-h));
+  height: calc(100vh - var(--bar-h) - var(--crumbs-h));
+}
+/* Nothing in either column may push past it. */
+.colwrap.has-toc > * { min-width: 0; }
+.toc-rail {
+  position: sticky; top: calc(var(--bar-h) + var(--crumbs-h) + 12px);
+  max-height: calc(100vh - var(--bar-h) - var(--crumbs-h) - 36px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding-left: 18px; border-left: 1px solid var(--line);
+}
+.toc { font-size: 12.5px; line-height: 1.45; }
+.toc::before {
+  content: "On this page"; display: block;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--text-faint); margin-bottom: 9px;
+}
+.toc ul { margin: 0; padding: 0; list-style: none; }
+.toc > ul > li { margin: 0; }
+.toc ul ul { margin: 0 0 2px; padding-left: 11px; }
+.toc ul ul li { font-size: 12px; }
+.toc a {
+  display: block; padding: 3px 6px; margin-left: -6px;
+  border-radius: 4px;
+  color: var(--text-dim); text-decoration: none;
+}
+.toc a:hover { color: var(--link); background: var(--surface-2); }
+.toc a.here {
+  color: var(--accent); background: var(--accent-soft); font-weight: 600;
+}
+/* The contents sit in a <details>. Beside the text it is open and its line
+   hides, leaving the label above; site.js opens it, and reads --toc-fold to
+   learn which state the width wants. With no script the line shows, closed,
+   until the reader opens it. */
+.toc-fold { --toc-fold: open; }
+.toc-fold > summary {
+  display: flex; align-items: center; gap: 6px; min-height: 24px;
+  list-style: none; cursor: pointer;
+  font-size: 11px; line-height: 1.45; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+.toc-fold > summary::-webkit-details-marker { display: none; }
+.toc-fold > summary::before {
+  content: "▸"; font-size: 12px; letter-spacing: 0;
+  transition: transform 0.15s;
+}
+.toc-fold[open] > summary::before { transform: rotate(90deg); }
+.toc-fold > summary:hover { color: var(--link); }
+.toc-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.toc-fold[open] > summary { display: none; }
+
+/* Below the breakpoint the rail returns to the flow, above the prose. */
+@media (max-width: 1180px) {
+  /* `stretch` gives the text the width of the window. With `start` it would
+     take the width of its widest table or formula. */
+  .colwrap.has-toc { display: flex; flex-direction: column; align-items: stretch; }
+  .colwrap > .gutter { display: none; }
+  .toc-rail {
+    order: -1;
+    position: static; max-height: none; overflow: visible;
+    padding-left: 0; border-left: 0;
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    padding-top: 12px; padding-bottom: 13px; margin-bottom: var(--toc-margin-bottom);
+    max-width: var(--doc-w); align-self: stretch;
+  }
+  .toc a { display: inline-block; }
+  /* Above the title the contents fold to their "On this page" line, which
+     replaces the label. */
+  .toc-fold { --toc-fold: closed; }
+  .toc-fold[open] > summary { display: flex; margin-bottom: 6px; }
+  .toc-fold .toc::before { display: none; }
+}
+
+/* ---- child listing ---- */
+.children { max-width: var(--doc-w); margin-top: 30px; }
+.children h2 {
+  font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--text-faint); border: 0; margin: 0 0 12px; padding: 0;
+}
+.cards { display: grid; gap: 10px; }
+.card {
+  display: block; padding: 13px 16px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.card:hover { border-color: var(--line-strong); text-decoration: none; }
+.card .ct { font-weight: 600; color: var(--text); display: block; }
+.card .cd { font-size: 13.5px; color: var(--text-dim); display: block; margin-top: 3px; }
+.card .cmeta { font-size: 11.5px; color: var(--text-faint); margin-top: 6px; display: block; }
+
+.pagefoot {
+  max-width: var(--doc-w); margin-top: 48px; padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--text-faint);
+}
+
+@media (max-width: 860px) {
+  .layout, html.nav-collapsed .layout { grid-template-columns: 1fr; grid-template-areas: "side" "main"; max-width: none; }
+  html.nav-collapsed .sidebar.open { display: block; }
+  .sidebar {
+    display: none; position: static; max-height: none;
+    border-right: 0; border-bottom: 1px solid var(--line);
+  }
+  .sidebar.open { display: block; }
+  .navtoggle { order: 0; }
+  /* The bar wraps onto a second row here (the search box), so it grows
+     with its rows instead of keeping the one-row desktop height, which
+     let the second row hang out below it. */
+  .topbar { height: auto; min-height: var(--bar-h); padding: 10px 18px; }
+  .gutter { display: none; }
+  main { padding: 0 18px 70px; }
+  .crumbs { position: static; height: auto; margin: 0 0 var(--content-top-narrow); padding: 20px 0 0; background: none; }
+  .crumbs .crumblist { flex-wrap: wrap; }
+  .crumbs .crumblist li:last-child { display: flex; white-space: normal; }
+}
+
+/* ---- citations and references ---- */
+.cite {
+  font-size: 0.72em; line-height: 1; vertical-align: super;
+  margin-left: 1px; white-space: nowrap;
+}
+.cite a {
+  color: var(--accent); text-decoration: none;
+  padding: 0 2px; border-radius: 3px; background: var(--accent-soft);
+}
+.cite a:hover { text-decoration: none; filter: brightness(0.92); }
+.cite-missing { color: #c0392b; font-weight: 700; }
+
+.references { max-width: var(--doc-w); margin-top: 44px; }
+.references h2 {
+  font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--text-faint); border: 0; padding: 0; margin: 0 0 12px;
+}
+ol.reflist { list-style: none; margin: 0; padding: 0; counter-reset: none; font-size: 13.5px; }
+ol.reflist li {
+  display: grid; grid-template-columns: 26px auto minmax(0, 1fr); gap: 8px;
+  align-items: baseline;
+  padding: 7px 0; border-top: 1px solid var(--line);
+}
+ol.reflist li:last-child { border-bottom: 1px solid var(--line); }
+ol.reflist li:target { background: var(--accent-soft); box-shadow: -8px 0 0 var(--accent-soft), 8px 0 0 var(--accent-soft); }
+.refnum { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.refnote { color: var(--text-faint); display: block; grid-column: 3; }
+/* Long titles and bare URLs must wrap rather than widen the page on a phone. */
+ol.reflist a, .refnote { overflow-wrap: anywhere; }
+
+.grade {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--line-strong); color: var(--text-dim);
+  background: var(--surface-2);
+}
+.g-primary  { color: #1c6b3f; border-color: #1c6b3f; background: transparent; }
+.g-peer     { color: #2d5b9e; border-color: #2d5b9e; background: transparent; }
+.g-company  { color: #7a4a1f; border-color: #7a4a1f; background: transparent; }
+.g-survey   { color: #6b5a1c; border-color: #6b5a1c; background: transparent; }
+.g-trade    { color: #5d5a54; border-color: #8a867e; background: transparent; }
+.g-vendor   { color: #9e3d2d; border-color: #9e3d2d; background: transparent; }
+.g-unsourced{ color: #c0392b; border-color: #c0392b; background: transparent; }
+
+html[data-theme="dark"] .g-primary { color: #6fd39b; border-color: #3f7d5c; }
+html[data-theme="dark"] .g-peer    { color: #8fb4f0; border-color: #4a6a9e; }
+html[data-theme="dark"] .g-company { color: #e0ac74; border-color: #8a6338; }
+html[data-theme="dark"] .g-survey  { color: #d8c470; border-color: #7d7040; }
+html[data-theme="dark"] .g-trade   { color: #b3afbb; border-color: #5a5766; }
+html[data-theme="dark"] .g-vendor  { color: #ef8b78; border-color: #96513f; }
+html[data-theme="dark"] .g-unsourced { color: #ef8b78; border-color: #96513f; }
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .g-primary { color: #6fd39b; border-color: #3f7d5c; }
+  html:not([data-theme="light"]) .g-peer    { color: #8fb4f0; border-color: #4a6a9e; }
+  html:not([data-theme="light"]) .g-company { color: #e0ac74; border-color: #8a6338; }
+  html:not([data-theme="light"]) .g-survey  { color: #d8c470; border-color: #7d7040; }
+  html:not([data-theme="light"]) .g-trade   { color: #b3afbb; border-color: #5a5766; }
+  html:not([data-theme="light"]) .g-vendor  { color: #ef8b78; border-color: #96513f; }
+  html:not([data-theme="light"]) .g-unsourced { color: #ef8b78; border-color: #96513f; }
+}
+
+/* ---- glossary explainers ---- */
+.gloss {
+  position: relative;
+  display: inline;
+  cursor: help;
+  outline: none;
+}
+.gloss-t {
+  color: var(--gloss-ink, #2d6a5a);
+  border-bottom: 1px dashed var(--gloss-line, #8fbfae);
+  padding-bottom: 0.5px;
+}
+.gloss:hover .gloss-t,
+.gloss:focus .gloss-t,
+.gloss.open .gloss-t {
+  background: var(--gloss-bg, #e8f3ef);
+  border-bottom-style: solid;
+}
+.gloss-missing { color: #c0392b; font-weight: 700; }
+
+.gloss-pop {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  top: calc(100% + 7px);
+  width: min(23rem, 82vw);
+  display: none;
+  padding: 11px 13px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.13);
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-weight: 400;
+  font-style: normal;
+  text-align: left;
+  white-space: normal;
+  cursor: auto;
+}
+.gloss:hover .gloss-pop,
+.gloss:focus .gloss-pop,
+.gloss:focus-within .gloss-pop,
+.gloss.open .gloss-pop { display: block; }
+.gloss-pop.flip-right { left: auto; right: 0; }
+.gloss-pop.flip-up { top: auto; bottom: calc(100% + 7px); }
+
+.gloss-h {
+  display: block;
+  font-weight: 650;
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--gloss-ink, #2d6a5a);
+  margin-bottom: 4px;
+}
+.gloss-d { display: block; color: var(--text-dim); }
+/* The term's canonical page: one quiet line under the definition. */
+.gloss-more { display: block; margin-top: 6px; font-size: 12.5px; }
+.gloss-more a { color: var(--gloss-ink, #2d6a5a); }
+.glossary-list .gloss-more { font-size: 13px; }
+/* Definitions carry inline maths, so give radicals and fractions room to sit
+   without touching the line above, and stop a long formula widening the panel. */
+.gloss-d, .glossary-list dd { line-height: 1.75; }
+.gloss-d math, .glossary-list dd math { max-width: 100%; }
+
+html[data-theme="dark"] {
+  --gloss-ink: #7fd0b4;
+  --gloss-line: #46806e;
+  --gloss-bg: #1f2b28;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --gloss-ink: #7fd0b4;
+    --gloss-line: #46806e;
+    --gloss-bg: #1f2b28;
+  }
+}
+
+/* full A-Z listing */
+.glossary-list { margin: 22px 0; }
+.glossary-list dt {
+  font-weight: 650;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+}
+.glossary-list dd {
+  margin: 5px 0 0; padding: 0;
+  color: var(--text-dim); font-size: 14.5px;
+}
+
+@media (max-width: 620px) {
+  .gloss-pop { width: min(20rem, 88vw); }
+}
+
+/* Executive summary block: `::: summary` ... `:::` in Markdown (pandoc fenced_divs). */
+.doc .summary {
+  max-width: var(--doc-w);
+  margin: 6px 0 var(--summary-margin-bottom);
+  padding: 14px 18px 6px;
+  background: var(--accent-soft);
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+}
+.doc .summary > :first-child { margin-top: 0; }
+.doc .summary p:first-child::before {
+  content: "Summary";
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.doc .summary ul { margin: 6px 0 10px 1.1em; }
+.doc .summary li { margin: 3px 0; }
+
+/* Display math from pandoc --mathml. */
+/* A long equation scrolls inside its own box rather than widening the column
+   and running under whatever sits beside it. */
+.doc .mathblock {
+  max-width: 100%; overflow-x: auto; overflow-y: hidden;
+  margin: var(--math-margin) 0; padding-bottom: 2px;
+}
+/* A shadow appears at whichever edge has content beyond it, so a clipped
+   equation or table announces that it scrolls. The local-attachment layers
+   cover the shadow when there is nothing more to see. */
+.doc .mathblock, .doc table {
+  background:
+    linear-gradient(to right, var(--bg) 40%, transparent) left / 26px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 40%, transparent) right / 26px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(90, 80, 60, 0.16), transparent)
+      left / 11px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(90, 80, 60, 0.16), transparent)
+      right / 11px 100% no-repeat scroll;
+}
+.doc math[display="block"] { display: block; margin: 0; font-size: 1.05em; }
+.doc math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", serif; }
+
+/* ---- maths spacing ----
+   Pandoc emits a function name as <mrow><mi mathvariant="normal">cos</mi>
+   <mo>&#8289;</mo></mrow>. The function-application operator is invisible and
+   carries no spacing in the MathML operator dictionary, so "G \cos d" renders
+   as "Gcosd". TeX sets a thin space on each side of such an operator; these
+   two rules restore it. They match only an mrow whose children are exactly
+   that identifier and that operator, so an upright \mathrm{m} subscript is
+   untouched. */
+math mrow > mi[mathvariant="normal"]:first-child:has(+ mo:last-child) {
+  margin-inline-start: 0.167em;
+}
+math mrow > mi[mathvariant="normal"]:first-child + mo:last-child {
+  margin-inline-end: 0.167em;
+}
+/* No leading space when the formula itself opens with the function. */
+math > semantics > mrow > mrow:first-child > mi[mathvariant="normal"]:first-child,
+math > semantics > mrow:first-child > mi[mathvariant="normal"]:first-child {
+  margin-inline-start: 0;
+}
+
+/* ---- figures ----
+   Our SVGs are inlined by the build, so they inherit these custom properties
+   and follow the theme toggle. A figure never paints its own background. */
+:root {
+  --fig-ink: #3a3732;
+  --fig-dim: #6f6b63;
+  --fig-line: #c7c2b8;
+  --fig-accent: #8a5a2b;
+  --fig-accent-2: #2d6a5a;
+  --fig-fill: #ece5da;
+  --fig-fill-2: #dbd3c5;
+}
+html[data-theme="dark"] {
+  --fig-ink: #d8d4dd;
+  --fig-dim: #9d98a6;
+  --fig-line: #4a4754;
+  --fig-accent: #d9a066;
+  --fig-accent-2: #7fd0b4;
+  --fig-fill: #2a2833;
+  --fig-fill-2: #35323f;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --fig-ink: #d8d4dd;
+    --fig-dim: #9d98a6;
+    --fig-line: #4a4754;
+    --fig-accent: #d9a066;
+    --fig-accent-2: #7fd0b4;
+    --fig-fill: #2a2833;
+    --fig-fill-2: #35323f;
+  }
+}
+
+.doc figure { margin: var(--figure-margin) 0; max-width: var(--doc-w); }
+.doc figure svg.figsvg { display: block; width: 100%; height: auto; }
+.doc figure img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.doc figcaption {
+  font-size: 13px; line-height: 1.55; color: var(--text-faint);
+  margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line);
+}
+
+.figsvg .rule { fill: none; stroke: var(--fig-line); stroke-width: 1; }
+.figsvg .axis { fill: none; stroke: var(--fig-dim); stroke-width: 1; }
+.figsvg .body { fill: var(--fig-fill); stroke: var(--fig-ink); stroke-width: 1.2; }
+.figsvg .cone { fill: var(--fig-fill-2); stroke: none; }
+.figsvg .cone-deep { fill: var(--fig-ink); opacity: 0.22; stroke: none; }
+.figsvg .accent { fill: none; stroke: var(--fig-accent); stroke-width: 1.6; }
+.figsvg .accent-2 { fill: none; stroke: var(--fig-accent-2); stroke-width: 1.6; }
+.figsvg .accent-fill { fill: var(--fig-accent); stroke: none; }
+.figsvg .accent-2-fill { fill: var(--fig-accent-2); stroke: none; }
+.figsvg .dashed { stroke-dasharray: 5 4; }
+.figsvg .dotted { stroke-dasharray: 1.5 3; }
+.figsvg .thin { stroke-width: 0.8; }
+.figsvg .arrowhead { fill: var(--fig-dim); stroke: none; }
+.figsvg text {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+.figsvg .label { fill: var(--fig-ink); font-size: 12px; }
+.figsvg .label-dim { fill: var(--fig-dim); font-size: 11px; }
+.figsvg .label-accent { fill: var(--fig-accent); font-size: 12px; }
+.figsvg .label-em { fill: var(--fig-ink); font-size: 12px; font-style: italic; }
+.figsvg .tick { fill: var(--fig-dim); font-size: 10.5px;
+  font-variant-numeric: tabular-nums; }
+
+/* A compact figure is at most 480 units wide and can be read on a phone
+   (FIG-1). It does not stretch over the whole text column. */
+.doc figure svg.figsvg.compact { max-width: 560px; }
+.figsvg.compact .label, .figsvg.compact .label-em { font-size: 14px; }
+.figsvg.compact .label-accent { font-size: 14px; }
+.figsvg.compact .label-dim { font-size: 13px; }
+.figsvg.compact .tick { font-size: 12.5px; }
+.figsvg.compact :is(.c1-label, .c2-label, .c3-label, .c4-label, .c5-label, .c6-label, .n-label) { font-size: 14px; }
+
+/* ---- category colours (PAL-1) ----
+   Six hues and a neutral, each solid, tint, ink and line, in both themes.
+   tools/test_theme.py checks the contrast (PAL-2). A class names a colour by
+   its number; the corpus's own content/theme.css gives it a meaning. */
+:root {
+  --c1: #2f55a4; --c1-tint: #e3eaf8; --c1-ink: #1e3a78; --c1-line: #a9bde6;
+  --c2: #0f766e; --c2-tint: #d8efec; --c2-ink: #0b5650; --c2-line: #93cdc5;
+  --c3: #b45309; --c3-tint: #fbe9d6; --c3-ink: #8a3f06; --c3-line: #efc08f;
+  --c4: #7048b8; --c4-tint: #ece5f7; --c4-ink: #51318f; --c4-line: #c6b5e6;
+  --c5: #b4233c; --c5-tint: #f8e1e5; --c5-ink: #8c1a2e; --c5-line: #e7a9b4;
+  --c6: #4d7c0f; --c6-tint: #e6f0d6; --c6-ink: #3a5f0b; --c6-line: #bcd69a;
+  --n: #8a867e; --n-tint: #f3f1ec; --n-ink: #5d5a54; --n-line: #cbc7bd;
+}
+html[data-theme="dark"] {
+  --c1: #8fb0f5; --c1-tint: #1f2a44; --c1-ink: #b9cdf8; --c1-line: #3c5288;
+  --c2: #5fd0c2; --c2-tint: #143532; --c2-ink: #9ee3da; --c2-line: #2a6660;
+  --c3: #f0a95e; --c3-tint: #3a2a18; --c3-ink: #f5c58f; --c3-line: #6e5030;
+  --c4: #b9a0f2; --c4-tint: #2c2442; --c4-ink: #d3c3f7; --c4-line: #54447e;
+  --c5: #f28a9b; --c5-tint: #3d1f26; --c5-ink: #f6b4bf; --c5-line: #74394a;
+  --c6: #a6d46a; --c6-tint: #26331a; --c6-ink: #c6e59c; --c6-line: #4b6630;
+  --n: #85818e; --n-tint: #26242c; --n-ink: #b3afbb; --n-line: #45424f;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --c1: #8fb0f5; --c1-tint: #1f2a44; --c1-ink: #b9cdf8; --c1-line: #3c5288;
+    --c2: #5fd0c2; --c2-tint: #143532; --c2-ink: #9ee3da; --c2-line: #2a6660;
+    --c3: #f0a95e; --c3-tint: #3a2a18; --c3-ink: #f5c58f; --c3-line: #6e5030;
+    --c4: #b9a0f2; --c4-tint: #2c2442; --c4-ink: #d3c3f7; --c4-line: #54447e;
+    --c5: #f28a9b; --c5-tint: #3d1f26; --c5-ink: #f6b4bf; --c5-line: #74394a;
+    --c6: #a6d46a; --c6-tint: #26331a; --c6-ink: #c6e59c; --c6-line: #4b6630;
+    --n: #85818e; --n-tint: #26242c; --n-ink: #b3afbb; --n-line: #45424f;
+  }
+}
+
+/* A colour class sets the colour properties that blocks and charts read
+   (PAL-3): --k solid, --k-tint, --k-ink and --k-line. */
+.c1 { --k: var(--c1); --k-tint: var(--c1-tint); --k-ink: var(--c1-ink); --k-line: var(--c1-line); }
+.c2 { --k: var(--c2); --k-tint: var(--c2-tint); --k-ink: var(--c2-ink); --k-line: var(--c2-line); }
+.c3 { --k: var(--c3); --k-tint: var(--c3-tint); --k-ink: var(--c3-ink); --k-line: var(--c3-line); }
+.c4 { --k: var(--c4); --k-tint: var(--c4-tint); --k-ink: var(--c4-ink); --k-line: var(--c4-line); }
+.c5 { --k: var(--c5); --k-tint: var(--c5-tint); --k-ink: var(--c5-ink); --k-line: var(--c5-line); }
+.c6 { --k: var(--c6); --k-tint: var(--c6-tint); --k-ink: var(--c6-ink); --k-line: var(--c6-line); }
+.n { --k: var(--n); --k-tint: var(--n-tint); --k-ink: var(--n-ink); --k-line: var(--n-line); }
+
+/* The same colours in drawn figures: a stroke, a solid fill, a tinted
+   shape and a label. */
+.figsvg .c1 { fill: none; stroke: var(--c1); stroke-width: 1.6; }
+.figsvg .c2 { fill: none; stroke: var(--c2); stroke-width: 1.6; }
+.figsvg .c3 { fill: none; stroke: var(--c3); stroke-width: 1.6; }
+.figsvg .c4 { fill: none; stroke: var(--c4); stroke-width: 1.6; }
+.figsvg .c5 { fill: none; stroke: var(--c5); stroke-width: 1.6; }
+.figsvg .c6 { fill: none; stroke: var(--c6); stroke-width: 1.6; }
+.figsvg .n { fill: none; stroke: var(--n); stroke-width: 1.6; }
+.figsvg .c1-fill { fill: var(--c1); stroke: none; }
+.figsvg .c2-fill { fill: var(--c2); stroke: none; }
+.figsvg .c3-fill { fill: var(--c3); stroke: none; }
+.figsvg .c4-fill { fill: var(--c4); stroke: none; }
+.figsvg .c5-fill { fill: var(--c5); stroke: none; }
+.figsvg .c6-fill { fill: var(--c6); stroke: none; }
+.figsvg .n-fill { fill: var(--n); stroke: none; }
+.figsvg .c1-tint { fill: var(--c1-tint); stroke: var(--c1-line); stroke-width: 1; }
+.figsvg .c2-tint { fill: var(--c2-tint); stroke: var(--c2-line); stroke-width: 1; }
+.figsvg .c3-tint { fill: var(--c3-tint); stroke: var(--c3-line); stroke-width: 1; }
+.figsvg .c4-tint { fill: var(--c4-tint); stroke: var(--c4-line); stroke-width: 1; }
+.figsvg .c5-tint { fill: var(--c5-tint); stroke: var(--c5-line); stroke-width: 1; }
+.figsvg .c6-tint { fill: var(--c6-tint); stroke: var(--c6-line); stroke-width: 1; }
+.figsvg .n-tint { fill: var(--n-tint); stroke: var(--n-line); stroke-width: 1; }
+.figsvg .c1-label { fill: var(--c1-ink); font-size: 12px; }
+.figsvg .c2-label { fill: var(--c2-ink); font-size: 12px; }
+.figsvg .c3-label { fill: var(--c3-ink); font-size: 12px; }
+.figsvg .c4-label { fill: var(--c4-ink); font-size: 12px; }
+.figsvg .c5-label { fill: var(--c5-ink); font-size: 12px; }
+.figsvg .c6-label { fill: var(--c6-ink); font-size: 12px; }
+.figsvg .n-label { fill: var(--n-ink); font-size: 12px; }
+
+/* ---- content blocks (BLK-1) ----
+   Pandoc fenced divs and bracketed spans; the table of blocks is in the
+   skill's references/presentation.md. Each block reads the colour
+   properties a colour class sets, and has its own look without one. */
+.doc .cols {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 12px; margin: var(--block-margin) 0; max-width: var(--doc-w);
+}
+.doc .panel {
+  margin: var(--block-margin) 0; padding: 12px 16px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-left-color: var(--k, var(--line)); border-radius: 8px;
+}
+.doc .panel:is(.c1, .c2, .c3, .c4, .c5, .c6, .n) { border-left-width: 4px; }
+.doc .cols > .panel { margin: 0; }
+.doc .panel > :first-child, .doc .callout > :first-child { margin-top: 0; }
+.doc .panel > :last-child, .doc .callout > :last-child { margin-bottom: 0; }
+.doc .panel > h4:first-child {
+  margin: 0 0 6px; font-size: 14.5px; color: var(--k-ink, var(--text));
+}
+.doc .callout {
+  max-width: var(--doc-w); margin: var(--block-margin) 0; padding: 10px 14px;
+  background: var(--k-tint, var(--accent-soft));
+  border-left: 4px solid var(--k, var(--accent)); border-radius: 4px;
+}
+.doc .callout.note { --k: var(--n); --k-tint: var(--n-tint); --k-ink: var(--n-ink); --k-line: var(--n-line); }
+.doc .callout.warn { --k: var(--c5); --k-tint: var(--c5-tint); --k-ink: var(--c5-ink); --k-line: var(--c5-line); }
+.doc .steps { margin: var(--block-margin) 0; }
+.doc .steps > ol { list-style: none; counter-reset: step; margin: 0; padding-left: 0; }
+.doc .steps > ol > li {
+  counter-increment: step; position: relative; margin: 0;
+  padding: 2px 0 14px 40px;
+}
+.doc .steps > ol > li::before {
+  content: counter(step);
+  position: absolute; left: 0; top: 0; width: 26px; height: 26px;
+  display: grid; place-items: center; border-radius: 50%;
+  font-size: 13px; font-weight: 600;
+  background: var(--k-tint, var(--accent-soft)); color: var(--k-ink, var(--accent));
+  border: 1px solid var(--k-line, var(--line-strong));
+}
+.doc .steps > ol > li:not(:last-child)::after {
+  content: ""; position: absolute; left: 12px; top: 28px; bottom: 2px;
+  width: 2px; border-radius: 1px; background: var(--k-line, var(--accent));
+}
+.doc .flow { margin: var(--block-margin) 0; }
+.doc .flow > ul {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px 30px;
+}
+.doc .flow > ul > li {
+  position: relative; margin: 0; padding: 8px 12px;
+  background: var(--k-tint, var(--surface)); color: var(--k-ink, var(--text));
+  border: 1px solid var(--k-line, var(--line)); border-radius: 8px;
+}
+.doc .flow > ul > li:not(:last-child)::after {
+  content: "\2192"; position: absolute; right: -22px; top: 50%;
+  transform: translateY(-50%); color: var(--text-faint);
+}
+.doc .legend {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0;
+  font-size: 13px; color: var(--text-dim);
+}
+.doc .legend > p { display: contents; }
+.doc .chip {
+  display: inline-block; padding: 0 8px; border-radius: 999px;
+  font-size: 12.5px; line-height: 1.6;
+  background: var(--k-tint, var(--surface-2)); color: var(--k-ink, var(--text-dim));
+  border: 1px solid var(--k-line, var(--line));
+}
+.doc .key { display: inline-flex; align-items: center; gap: 6px; }
+.doc .key::before {
+  content: ""; flex: none; width: 12px; height: 12px; border-radius: 3px;
+  background: var(--k, var(--text-faint));
+}
+@media (max-width: 640px) {
+  .doc .cols { grid-auto-flow: row; }
+  .doc .flow > ul { flex-direction: column; gap: 24px; }
+  .doc .flow > ul > li:not(:last-child)::after {
+    content: "\2193"; right: auto; left: 16px; top: auto; bottom: -22px; transform: none;
+  }
+}
+
+/* ---- HTML figures (HFIG-2) and the range chart (HFIG-4) ----
+   A chart drawn as HTML by figlib.HtmlFigure, inlined by the build. Rows
+   of label, track and value; in a box under 560 px wide the label sits
+   above its bar. */
+/* The chart follows the width of its own box, so it also fits a table cell
+   such as the figure index. */
+.doc .fightml { font-size: 13px; line-height: 1.4; container-type: inline-size; }
+.fightml-desc {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.fr {
+  --fr-label: minmax(8rem, 13rem); --fr-value: minmax(5.5rem, 8rem);
+  display: grid; gap: 2px;
+}
+.fr-head, .fr-row, .fr-axis {
+  display: grid; grid-template-columns: var(--fr-label) 1fr var(--fr-value);
+  column-gap: 14px; align-items: center;
+}
+.fr-head { font-size: 11.5px; color: var(--text-faint); padding-bottom: 4px; }
+.fr-head > :last-child { text-align: right; }
+.fr-axis { padding: 0 4px; }
+.fr-row { padding: 5px 4px; border-radius: 6px; color: var(--text); }
+a.fr-row:hover, a.fr-row:focus-visible { background: var(--surface-2); text-decoration: none; }
+.fr-label { display: block; padding-left: 9px; border-left: 3px solid var(--k, var(--line-strong)); }
+.fr-name { display: block; font-weight: 600; }
+.fr-sub { display: block; font-size: 12px; color: var(--text-dim); }
+.fr-track { position: relative; height: 22px; }
+.fr-gl {
+  position: absolute; top: 4px; bottom: 4px; left: var(--fr-x);
+  border-left: 1px dotted var(--line-strong);
+}
+.fr-bar {
+  position: absolute; top: 5px; height: 12px; left: var(--fr-x);
+  width: var(--fr-w); min-width: 12px; border-radius: 6px;
+  background: var(--k, var(--accent));
+}
+/* A very short bar at the right end stays inside the chart. */
+.fr-bar:not(.fr-point) { left: min(var(--fr-x), calc(100% - 12px)); }
+.fr-bar.fr-point { width: 12px; margin-left: -6px; }
+.fr-bar.fr-hatch {
+  background: repeating-linear-gradient(135deg, var(--k, var(--accent)) 0 4px, transparent 4px 8px);
+  border: 1px solid var(--k, var(--accent));
+}
+.fr-value { font-size: 12px; color: var(--text-dim); text-align: right; }
+.fr-ticks { position: relative; height: 18px; grid-column: 2; }
+.fr-tick {
+  position: absolute; left: var(--fr-x); transform: translateX(-50%);
+  font-size: 11px; color: var(--text-faint); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* A tick at either end of the axis stays inside the chart. */
+.fr-tick.fr-start { transform: none; }
+.fr-tick.fr-end { transform: translateX(-100%); }
+.fr-note { grid-column: 2; font-size: 11.5px; color: var(--text-faint); text-align: center; }
+@container (max-width: 560px) {
+  /* The value sits beside the label, so that every bar and the axis get the
+     full width and share one scale. */
+  .fr-row, .fr-axis { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .fr-label { grid-column: 1; }
+  .fr-value { grid-column: 2; grid-row: 1; align-self: start; }
+  .fr-track, .fr-ticks, .fr-note { grid-column: 1 / -1; }
+  .fr-head { display: none; }
+}
+/* The small pictures of the figure index on a phone. */
+@container (max-width: 300px) {
+  .fr-label, .fr-value { grid-column: 1 / -1; grid-row: auto; }
+  .fr-value { text-align: left; padding-left: 12px; }
+  .fr-tick:nth-child(even) { display: none; }
+}
+
+/* ---- figure lightbox ---- */
+:root { --lb-scrim: rgba(26, 23, 19, 0.78); --lb-on-scrim: rgba(255, 255, 255, 0.62); }
+html[data-theme="dark"] { --lb-scrim: rgba(0, 0, 0, 0.85); }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) { --lb-scrim: rgba(0, 0, 0, 0.85); }
+}
+
+/* The trigger: the figure itself becomes a button, so it is reachable by
+   keyboard and announces what it opens. */
+.figzoom {
+  display: block; width: 100%; margin: 0; padding: 0;
+  border: 0; background: none; cursor: zoom-in; position: relative;
+  border-radius: 6px;
+}
+.figzoom:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* The maximize icon shows at all times, faintly, so the zoom view can be
+   found on a touch screen too. It sits just above the picture's top right
+   corner, so it never covers a label drawn in that corner. */
+.figzoom::after {
+  content: "\2922"; position: absolute; top: -26px; right: -4px;
+  font-size: 14px; line-height: 1; padding: 5px 6px; border-radius: 4px;
+  color: var(--text-faint); background: transparent; border: 0;
+  opacity: 0.55; transition: opacity 0.12s ease;
+}
+.figzoom:hover::after, .figzoom:focus-visible::after { opacity: 1; color: var(--text); }
+
+/* Play and Pause under an animated figure (ANIM-2). */
+.figplay {
+  display: block; margin: 6px 0 0; padding: 4px 12px; min-height: 28px;
+  font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer;
+  color: var(--text-dim); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 6px;
+}
+.figplay:hover { background: var(--surface-2); color: var(--text); }
+.figplay:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.lb {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; flex-direction: column;
+  background: var(--lb-scrim);
+}
+.lb[hidden] { display: none; }
+body.lb-open { overflow: hidden; }
+
+.lb-stage {
+  position: relative; flex: 1 1 auto; overflow: hidden;
+  touch-action: none; cursor: grab;
+}
+.lb-stage.grabbing { cursor: grabbing; }
+.lb-canvas {
+  position: absolute; top: 0; left: 0; transform-origin: 0 0;
+  background: var(--bg); border: 1px solid var(--line-strong);
+  border-radius: 8px; will-change: transform;
+}
+.lb-canvas .lb-media { display: block; width: 100%; height: 100%; }
+
+/* The caption floats over the scrim, so it carries its own ground rather than
+   relying on whatever page content happens to sit behind it. */
+/* The picture's title over its caption. A long caption shows two
+   lines until Read more is pressed. */
+.lb-text {
+  flex: none; margin: 12px 16px 0; padding: 9px 15px;
+  max-width: 76ch; align-self: center; text-align: center;
+  color: #f1ede5; background: rgba(0, 0, 0, 0.55); border-radius: 8px;
+}
+.lb-title { margin: 0 0 3px; font-size: 13.5px; font-weight: 600; }
+.lb-title[hidden] { display: none; }
+.lb-cap {
+  font-size: 13px; line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-clamp: 2; overflow: hidden;
+}
+.lb-cap.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.lb-cap p { margin: 0; }
+.lb-cap[hidden] { display: none; }
+.lb-more, .figmore {
+  margin: 2px 0 0; padding: 2px 4px; min-height: 24px;
+  font: inherit; font-size: 12px; cursor: pointer;
+  background: transparent; border: 0;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.lb-more { color: rgba(241, 237, 229, 0.7); }
+.lb-more:hover { color: #f1ede5; }
+.lb-more[hidden], .figmore[hidden], .lb-page[hidden] { display: none; }
+.lb-page { display: inline-flex; align-items: center; text-decoration: none; }
+
+
+.lb-bar {
+  flex: none; align-self: center;
+  display: flex; align-items: center; gap: 6px;
+  margin: 12px 0 18px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 999px;
+}
+/* Controls are subtle: muted text or an icon, no fill and no border until
+   hovered or focused, at least 24 px. */
+.lb-btn {
+  min-width: 30px; height: 30px; padding: 0 8px;
+  font: inherit; font-size: 14px; line-height: 1;
+  color: var(--text-dim); background: transparent;
+  border: 0; border-radius: 4px; cursor: pointer;
+}
+.lb-btn.lb-word { font-size: 12.5px; }
+.lb-btn[hidden] { display: none; }
+.lb-btn:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.lb-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lb-zoom {
+  min-width: 52px; text-align: center;
+  font-size: 12px; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.lb-count {
+  min-width: 52px; text-align: center; padding: 0 4px;
+  font-size: 12px; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.lb-count[hidden] { display: none; }
+/* Previous and next: a faint chevron beside the picture on each side, on
+   the dark scrim in both themes, with no fill or border. An unused one
+   keeps its space, so the picture does not shift. */
+.lb-row { flex: 1 1 auto; display: flex; align-items: stretch; min-height: 0; }
+.lb-row .lb-stage { flex: 1 1 auto; min-width: 0; }
+.lb-nav {
+  flex: none; align-self: center;
+  width: 44px; height: 72px; padding: 0;
+  font: inherit; font-size: 40px; line-height: 1;
+  color: var(--lb-on-scrim); background: transparent; border: 0;
+  border-radius: 6px; cursor: pointer; opacity: 0.7;
+}
+.lb-nav[hidden] { display: block; visibility: hidden; }
+/* The bar's ‹ › either side of the counter; a hidden one keeps its space. */
+.lb-btn.lb-step { min-width: 28px; padding: 0 4px; font-size: 18px; }
+.lb-btn.lb-step[hidden] { display: inline-block; visibility: hidden; }
+/* The close at the top right, faint on the scrim. */
+.lb-x {
+  position: absolute; top: 10px; right: 12px; z-index: 3;
+  width: 36px; height: 36px; padding: 0;
+  font: inherit; font-size: 20px; line-height: 1;
+  color: var(--lb-on-scrim); background: transparent; border: 0;
+  border-radius: 6px; cursor: pointer; opacity: 0.7;
+}
+.lb-x:hover, .lb-x:focus-visible { opacity: 1; }
+.lb-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lb-nav:hover, .lb-nav:focus-visible { opacity: 1; }
+.lb-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+@media (max-width: 620px) {
+  .lb-cap { font-size: 12px; padding: 8px 14px 0; }
+  .lb-bar { margin: 10px 0 12px; }
+}
+
+/* ---- previous / next: the site's single linear reading order ---- */
+.prevnext {
+  max-width: var(--doc-w); margin-top: 44px; padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px 18px;
+  align-items: start;
+}
+.pn-link {
+  display: block; min-width: 0; text-decoration: none;
+  padding: 9px 12px; border: 1px solid transparent; border-radius: 8px;
+}
+.pn-prev { grid-column: 1; }
+.pn-next { grid-column: 3; text-align: right; }
+.pn-link:hover { background: var(--surface); border-color: var(--line); }
+.pn-empty { pointer-events: none; }
+.pn-label {
+  display: block; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--text-faint); margin-bottom: 3px;
+}
+.pn-prev .pn-label::before { content: "← "; }
+.pn-next .pn-label::after { content: " →"; }
+.pn-sec { display: block; font-size: 11.5px; color: var(--text-faint); }
+.pn-title {
+  display: block; font-size: 14px; line-height: 1.35; color: var(--link);
+}
+.pn-link:hover .pn-title { text-decoration: underline; }
+.pn-count {
+  grid-column: 2; align-self: center; white-space: nowrap;
+  font-size: 11.5px; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 620px) {
+  .prevnext { grid-template-columns: 1fr; gap: 4px; }
+  .pn-prev, .pn-next, .pn-count { grid-column: 1; }
+  .pn-next { text-align: left; }
+  .pn-count { order: 3; padding: 6px 12px 0; }
+  .pn-empty { display: none; }
+}
+
+/* ---- search ----
+   Built by site.js, so it exists only where it can work. It sits next to the
+   brand and pushes the theme toggle to the far edge, which already has
+   margin-left:auto. */
+.search {
+  position: relative;
+  flex: 0 1 300px;
+  min-width: 0;
+  margin-left: 10px;
+}
+.search-in {
+  font: inherit; font-size: 13px; width: 100%;
+  padding: 5px 10px;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px;
+  -webkit-appearance: none; appearance: none;
+}
+.search-in::placeholder { color: var(--text-faint); }
+.search-in:focus {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+  border-color: var(--line-strong);
+}
+
+.search-panel {
+  position: absolute; top: calc(100% + 6px); left: 0;
+  width: min(560px, 86vw);
+  max-height: min(64vh, 520px); overflow-y: auto;
+  z-index: 40;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+/* A `display` here would beat the user agent's `[hidden]`, so any rule that
+   sets display must restate it. */
+.search-panel[hidden] { display: none; }
+
+.search-hit {
+  display: block; padding: 9px 13px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text); text-decoration: none;
+}
+.search-hit:last-child { border-bottom: 0; }
+.search-hit:hover, .search-hit.is-sel { background: var(--surface-2); }
+.search-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.search-h {
+  display: block; font-size: 13.5px; font-weight: 600; line-height: 1.35;
+}
+.search-p {
+  display: block; font-size: 11.5px; color: var(--text-faint);
+  margin-top: 1px;
+}
+.search-x {
+  display: block; font-size: 12.5px; line-height: 1.5;
+  color: var(--text-dim); margin-top: 3px;
+}
+.search-hit mark {
+  background: var(--accent-soft, rgba(160, 110, 40, 0.22));
+  color: inherit; border-radius: 2px; padding: 0 1px;
+}
+.search-none {
+  margin: 0; padding: 11px 13px;
+  font-size: 12.5px; color: var(--text-faint);
+}
+/* Announced, not shown: the panel already says what it found. */
+.search-live {
+  position: absolute; width: 1px; height: 1px;
+  margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .search { flex: 1 1 auto; margin-left: 0; }
+  .search-panel { width: min(560px, 92vw); }
+}
+
+/* ---- topic map ---- */
+.topicmap { margin: 18px 0 26px; overflow-x: auto; }
+.topicmap svg.tm {
+  display: block; width: 100%; min-width: 560px; height: auto;
+  font-family: inherit; font-size: 19px;
+}
+@media (min-width: 1180px) {
+  .doc .topicmap { width: min(1080px, calc(100vw - 340px)); }
+}
+.tm-tree path, .tm-leader { fill: none; stroke: var(--fig-line); stroke-width: 1.2; }
+.tm-links path {
+  fill: none; stroke: var(--fig-accent-2); stroke-opacity: 0.4;
+  stroke-linecap: round; transition: stroke-opacity 0.15s;
+}
+.tm-links path.tm-off { display: none; }
+.tm.tm-focus .tm-links path.tm-off.on { display: inline; }
+.tm-ctl { font-size: 13.5px; color: var(--text-dim); display: flex; align-items: center; gap: 8px; }
+.tm-ctl[hidden] { display: none; }
+.tm-ctl input { accent-color: var(--accent); }
+.tm-node circle { fill: var(--fig-fill); stroke: var(--fig-ink); stroke-width: 1.4; }
+.tm-root circle, .tm-section circle { fill: var(--fig-fill-2); stroke: var(--fig-dim); }
+.tm-node text {
+  fill: var(--fig-ink);
+  paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
+}
+.tm-section text, .tm-root text { fill: var(--fig-dim); font-size: 16px; font-style: italic; }
+.tm-node:hover text, .tm-node:focus text { fill: var(--link); text-decoration: underline; }
+.tm-node:focus { outline: none; }
+.tm-node:focus-visible circle { stroke: var(--fig-accent); stroke-width: 3; }
+.tm-node { transition: opacity 0.15s; }
+.tm.tm-focus .tm-links path { stroke-opacity: 0.06; }
+.tm.tm-focus .tm-links path.on { stroke-opacity: 0.95; stroke: var(--fig-accent); }
+.tm.tm-focus .tm-topic { opacity: 0.3; }
+.tm.tm-focus .tm-topic.on { opacity: 1; }
+.tm.tm-focus .tm-topic.on circle { fill: var(--fig-accent); }
+.tm-topic.tm-kept circle { stroke: var(--fig-accent); stroke-width: 4; }
+.tm-hint { color: var(--text-faint); }
+.doc table.tm-table { display: table; width: 100%; }
+.tm-table td { vertical-align: top; }
+.tm-table .tm-sec { color: var(--text-faint); font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) {
+  .tm-links path, .tm-node, .toc-fold > summary::before { transition: none; }
+}
+
+/* ---- landscape map (tools/landscape_map.py and .js; references/landscape-map.md) ----
+   The map uses no category colours, because a corpus gives c1, c2 ...
+   its own meanings. Selection and the open path use the accent. */
+.mindmap { margin: 18px 0 30px; font-family: inherit; container-type: inline-size; }
+/* Wider than the text column. The script widens it further, to the window's
+   right edge, from where the box actually starts. */
+@media (min-width: 861px) {
+  .doc .mindmap { width: min(1180px, calc(100vw - var(--side-w) - 72px)); }
+  html.nav-collapsed .doc .mindmap { width: min(1180px, calc(100vw - 72px)); }
+}
+
+/* Without the script, the outline is the map. */
+.mm-outline { font-size: 15px; }
+.mm-outline ul { list-style: none; margin: 0; padding-left: 20px; border-left: 1px solid var(--line); }
+.mm-outline > ul { padding-left: 0; border-left: 0; }
+.mm-outline li { margin: 6px 0; }
+.mm-outline li > a, .mm-outline .mm-label { font-weight: 600; }
+.mm-outline .mm-line { color: var(--text-dim); }
+.mindmap.is-live .mm-outline { display: none; }
+.mindmap.is-live.is-list .mm-outline { display: block; }
+
+/* The bar above the map. */
+.mm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mm-bar[hidden], .mm-view[hidden] { display: none; }
+.mm-hint, .mm-whint { font-size: 13px; color: var(--text-dim); margin-left: 4px; }
+.mm-btn {
+  font: inherit; font-size: 13.5px; line-height: 1; height: 32px; padding: 0 12px;
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 6px; cursor: pointer;
+}
+.mm-btn:hover { background: var(--surface-2); }
+.mm-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mm-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--link); }
+
+/* The map and its panel. */
+.mm-view {
+  display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  overflow: hidden;
+}
+.mm-stage { position: relative; min-width: 0; border-right: 1px solid var(--line); }
+.mm-svg, .mm-wsvg {
+  display: block; width: 100%; height: clamp(440px, 64vh, 660px);
+  cursor: grab; user-select: none; -webkit-user-select: none;
+  touch-action: pan-y; font-family: inherit;
+}
+.mm-svg.is-dragging, .mm-wsvg.is-dragging { cursor: grabbing; }
+
+/* Nodes. Sizes and weights match the measuring in landscape_map.js. */
+.mm-node { cursor: pointer; }
+.mm-node .mm-text { dominant-baseline: central; fill: var(--text); }
+.mm-node.d0 .mm-text { font-size: 15px; font-weight: 600; }
+.mm-node.d1 .mm-text { font-size: 14px; font-weight: 600; }
+.mm-node.d2 .mm-text { font-size: 14px; font-weight: 600; }
+.mm-node.d3 .mm-text { font-size: 13px; font-weight: 500; }
+.mm-node.d4 .mm-text { font-size: 13px; font-weight: 400; fill: var(--text-dim); }
+.mm-pill { fill: var(--surface-2); stroke: var(--line-strong); stroke-width: 1; }
+.mm-hit { fill: transparent; }
+.mm-dot { fill: var(--surface); stroke: var(--text-faint); stroke-width: 1.4; }
+.mm-badge { fill: var(--surface-2); stroke: var(--line-strong); stroke-width: 1; }
+.mm-count { font-size: 11px; font-weight: 600; fill: var(--text-dim); dominant-baseline: central; }
+.mm-node:hover .mm-hit { fill: var(--surface-2); }
+.mm-node:hover .mm-text { fill: var(--link); }
+.mm-node:focus { outline: none; }
+.mm-node:focus-visible .mm-hit, .mm-node:focus-visible .mm-pill { stroke: var(--accent); stroke-width: 2; }
+.mm-node.is-path .mm-text { fill: var(--link); }
+.mm-node.is-path .mm-dot, .mm-node.is-sel .mm-dot { fill: var(--accent); stroke: var(--accent); }
+.mm-node.is-sel .mm-hit { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+.mm-node.is-sel.d0 .mm-pill { fill: var(--accent-soft); stroke: var(--accent); }
+.mm-node.is-sel .mm-text { fill: var(--text); }
+.mm-node.is-rel .mm-hit { stroke: var(--accent); stroke-dasharray: 3 3; stroke-width: 1; }
+
+/* Lines. */
+/* The lines carry the structure: they keep 3:1 against the surface. */
+.mm-edge { fill: none; stroke: var(--text-faint); stroke-width: 1.2; }
+.mm-edge.is-path { stroke: var(--accent); stroke-width: 2; }
+.mm-rel { fill: none; stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 4 4; opacity: 0.75; }
+
+/* The panel. */
+.mm-panel {
+  padding: 16px 18px 18px; font-size: 14px; line-height: 1.5;
+  overflow-y: auto; max-height: clamp(440px, 64vh, 660px); box-sizing: border-box;
+}
+.mm-panel p { margin: 0; }
+.mm-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin-bottom: 8px; }
+.mm-sep { color: var(--line-strong); }
+.mm-crumb {
+  font: inherit; font-size: 12.5px; padding: 0; border: 0; background: none;
+  color: var(--text-dim); cursor: pointer;
+}
+.mm-crumb:hover { color: var(--link); text-decoration: underline; }
+.mm-crumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.mm-panel .mm-title { font-size: 19px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; margin-bottom: 6px; }
+.mm-panel .mm-text { color: var(--text-dim); margin-bottom: 12px; }
+.mm-panel .mm-read { margin-bottom: 16px; }
+.mm-panel .mm-read a { font-weight: 600; }
+.mm-read-k {
+  display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--surface); background: var(--link); border-radius: 4px; padding: 1px 6px; margin-right: 4px;
+}
+.mm-panel .mm-sub {
+  font-size: 12.5px; font-weight: 600; color: var(--text-dim);
+  margin: 14px 0 6px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.mm-list { list-style: none; margin: 0; padding: 0; }
+.mm-list li { margin: 0; }
+.mm-pick {
+  display: block; width: 100%; text-align: left; font: inherit; font-size: 14px;
+  padding: 6px 8px; margin: 0 -8px; width: calc(100% + 16px);
+  border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer;
+}
+.mm-pick:hover { background: var(--surface-2); }
+.mm-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mm-pick-label { display: block; font-weight: 600; color: var(--link); }
+.mm-pick-line { display: block; font-size: 13px; color: var(--text-dim); line-height: 1.45; }
+
+/* The whole map, in a dialog that fills the window. */
+.mm-whole {
+  width: 100vw; height: 100vh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text);
+}
+.mm-whole[open] { display: flex; flex-direction: column; }
+.mm-whole::backdrop { background: var(--bg); }
+.mm-wbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.mm-wtitle { font-weight: 650; margin-right: 6px; }
+.mm-whint { flex: 1 1 260px; }
+.mm-wstage { flex: 1 1 auto; min-height: 0; }
+.mm-wsvg { height: 100%; touch-action: none; }
+
+/* The callout: a concept's name and line beside it, wrapped to a narrow box. */
+.mm-tip {
+  position: fixed; z-index: 30; box-sizing: border-box;
+  width: max-content; max-width: min(17rem, calc(100vw - 16px));
+  padding: 9px 12px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+  font-size: 13.5px; line-height: 1.45; text-wrap: pretty; pointer-events: none;
+}
+.mm-tip[hidden] { display: none; }
+.mm-tip strong { display: block; margin-bottom: 3px; font-weight: 650; }
+
+/* A narrow map puts the panel below it. */
+@container (max-width: 780px) {
+  .mm-view { grid-template-columns: minmax(0, 1fr); }
+  .mm-stage { border-right: 0; border-bottom: 1px solid var(--line); }
+  .mm-svg { height: clamp(360px, 58vh, 540px); }
+  .mm-panel { max-height: none; }
+  .mm-hint { flex-basis: 100%; margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mm-btn, .mm-pick { transition: none; }
+}
+
+/* ---- architecture diagram (tools/architecture_map.py and .js;
+   references/architecture-diagram.md) ----
+   Text sizes are set by the script in world units; the script hides each
+   size while it is too small to read on screen. The colours of the colour
+   views are not here: the page writes one rule per value from
+   architecture.json (.k-<facet>-<n>), from the site's tokens. */
+.archmap { margin: 18px 0 30px; font-family: inherit; }
+@media (min-width: 861px) {
+  .doc .archmap { width: min(1180px, calc(100vw - var(--side-w) - 72px)); }
+  html.nav-collapsed .doc .archmap { width: min(1180px, calc(100vw - 72px)); }
+}
+.ad-outline { font-size: 15px; }
+.ad-outline ul { list-style: none; margin: 0; padding-left: 20px; border-left: 1px solid var(--line); }
+.ad-outline > ul { padding-left: 0; border-left: 0; }
+.ad-outline li { margin: 6px 0; }
+.ad-outline li > a, .ad-outline .ad-label { font-weight: 600; }
+.ad-outline .ad-line { color: var(--text-dim); }
+.archmap.is-live .ad-outline { display: none; }
+.archmap.is-live.is-list .ad-outline { display: block; margin-top: 16px; }
+
+/* The bar: depth tabs, views, tools. */
+.ad-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.ad-bar[hidden], .ad-view[hidden], .ad-legend[hidden], .ad-panel[hidden] { display: none; }
+.ad-tabs { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+.ad-tab {
+  font: inherit; font-size: 13.5px; height: 32px; padding: 0 14px; border: 0;
+  border-right: 1px solid var(--line-strong); background: var(--surface); color: var(--text); cursor: pointer;
+}
+.ad-tab:last-child { border-right: 0; }
+.ad-tab[aria-selected="true"] { background: var(--accent-soft); color: var(--link); font-weight: 650; }
+.ad-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ad-facets, .ad-tools { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.ad-tools { margin-left: auto; }
+.ad-btn {
+  font: inherit; font-size: 13.5px; line-height: 1; height: 32px; padding: 0 12px;
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 6px; cursor: pointer;
+}
+.ad-btn:hover, .ad-tab:hover { background: var(--surface-2); }
+.ad-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ad-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--link); }
+
+/* The stage and the detail panel over its right side. */
+.ad-body { container-type: inline-size; }
+.ad-view { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.ad-stage { position: relative; }
+.ad-svg {
+  display: block; width: 100%; height: clamp(460px, 68vh, 780px);
+  cursor: grab; user-select: none; -webkit-user-select: none; touch-action: pan-y; font-family: inherit;
+}
+.ad-svg:focus { outline: none; }
+.ad-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ad-svg.is-dragging { cursor: grabbing; }
+.ad-hint { position: absolute; left: 10px; bottom: 8px; margin: 0; font-size: 12.5px; color: var(--text-dim); pointer-events: none; }
+.ad-panel {
+  position: absolute; top: 10px; right: 10px; bottom: 10px; width: min(320px, calc(100% - 20px));
+  overflow-y: auto; box-sizing: border-box; padding: 14px 16px 16px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12); font-size: 14px; line-height: 1.5;
+}
+.ad-panel p { margin: 0; }
+.ad-close {
+  float: right; font: inherit; font-size: 12.5px; margin: -4px -6px 4px 8px; padding: 4px 8px;
+  border: 0; border-radius: 5px; background: none; color: var(--text-dim); cursor: pointer;
+}
+.ad-close:hover { background: var(--surface-2); color: var(--text); }
+.ad-close:focus-visible, .ad-crumb:focus-visible, .ad-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ad-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin-bottom: 6px !important; }
+.ad-sep { color: var(--line-strong); }
+.ad-crumb { font: inherit; font-size: 12.5px; padding: 0; border: 0; background: none; color: var(--text-dim); cursor: pointer; }
+.ad-crumb:hover { color: var(--link); text-decoration: underline; }
+.ad-panel .ad-title { font-size: 19px; font-weight: 650; line-height: 1.25; margin-bottom: 6px; }
+.ad-panel .ad-text { color: var(--text-dim); margin-bottom: 10px; }
+.ad-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 12px; font-size: 13.5px; }
+.ad-facts dt { color: var(--text-dim); }
+.ad-facts dd { margin: 0; }
+.ad-panel .ad-read { margin-bottom: 10px; }
+.ad-panel .ad-read a { font-weight: 600; }
+.ad-read-k {
+  display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--surface);
+  background: var(--link); border-radius: 4px; padding: 1px 6px; margin-right: 6px;
+}
+.ad-panel .ad-sub { font-size: 12.5px; font-weight: 600; color: var(--text-dim); margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ad-list { list-style: none; margin: 0; padding: 0; }
+.ad-pick {
+  display: block; text-align: left; font: inherit; font-size: 14px; padding: 5px 8px; margin: 0 -8px;
+  width: calc(100% + 16px); border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer;
+}
+.ad-pick:hover { background: var(--surface-2); }
+.ad-pick-label { display: block; font-weight: 600; color: var(--link); }
+.ad-pick-line { display: block; font-size: 13px; color: var(--text-dim); line-height: 1.45; }
+
+/* The drawing. */
+.ad-svg text { fill: var(--text); }
+.ad-gtitle { fill: var(--text) !important; }
+.ad-band > .ad-rect { fill: var(--surface-2); stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ad-box > .ad-rect { fill: var(--surface); stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ad-head { fill: var(--text); }
+.ad-leaf > .ad-rect { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ad-box .ad-leaf > .ad-rect, .ad-leaf.d3 > .ad-rect { fill: var(--surface-2); }
+.ad-ln, .ad-ex { fill: var(--text-dim) !important; }
+.ad-ex { font-style: italic; }
+.ad-hit { cursor: pointer; }
+.ad-leaf:hover > .ad-rect { stroke: var(--link); }
+.ad-leaf:focus { outline: none; }
+.ad-leaf:focus-visible > .ad-rect { stroke: var(--accent); stroke-width: 3; }
+.ad-leaf.is-sel > .ad-rect, .ad-box.is-sel > .ad-rect, .ad-band.is-sel > .ad-rect { stroke: var(--accent); stroke-width: 3; }
+.ad-leaf.is-path > .ad-rect, .ad-box.is-path > .ad-rect, .ad-band.is-path > .ad-rect { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+.ad-flowline { stroke: var(--accent); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.ad-arrowhead { fill: var(--accent); }
+.ad-flowtext { fill: var(--link) !important; }
+.ad-tag rect { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ad-tag text { fill: var(--text) !important; }
+
+/* The legend under the stage. */
+.ad-legend { margin-top: 8px; font-size: 13.5px; color: var(--text-dim); }
+.ad-legend p { margin: 0 0 6px; }
+.ad-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 0; padding: 0; }
+.ad-keys li { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.ad-sw { display: inline-block; width: 16px; height: 12px; border: 1px solid var(--line-strong); border-radius: 3px; }
+
+/* The callout. */
+.ad-tip {
+  position: fixed; z-index: 70; box-sizing: border-box;
+  width: max-content; max-width: min(17rem, calc(100vw - 16px));
+  padding: 9px 12px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text); box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+  font-size: 13.5px; line-height: 1.45; text-wrap: pretty; pointer-events: none;
+}
+.ad-tip[hidden] { display: none; }
+.ad-tip strong { display: block; margin-bottom: 3px; font-weight: 650; }
+
+/* Full screen: the browser's own, or the whole window when that is refused. */
+.archmap.is-full {
+  position: fixed; inset: 0; z-index: 60; width: auto !important; max-width: none; margin: 0;
+  display: flex; flex-direction: column; padding: 10px 14px; box-sizing: border-box; background: var(--bg);
+}
+.archmap.is-full .ad-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.archmap.is-full .ad-view { flex: 1 1 auto; display: flex; }
+.archmap.is-full .ad-stage { flex: 1 1 auto; display: flex; }
+.archmap.is-full .ad-svg { height: auto; flex: 1 1 auto; touch-action: none; }
+.archmap.is-full.is-list .ad-outline { display: none; }
+html.ad-full-open { overflow: hidden; }
+
+@container (max-width: 640px) {
+  .ad-svg { height: clamp(380px, 62vh, 560px); }
+  .ad-panel { top: auto; height: 55%; width: calc(100% - 20px); }
+  .ad-hint { display: none; }
+}
+@media (max-width: 640px) { .ad-tools { margin-left: 0; } }
+
+/* The PNG link in the diagram's toolbar looks like the buttons beside it. */
+.ad-png { display: inline-flex; align-items: center; text-decoration: none; }
+.ad-png:hover { text-decoration: none; }
+
+/* The Download section of the two maps (tools/map_pngs.py): each PNG as a small picture that
+   opens in the zoom view, with its size and a download link below. */
+.map-gallery {
+  display: grid; gap: 18px 20px; max-width: var(--doc-w);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+.doc .map-gallery figure { margin: 0; }
+.doc .map-gallery figure img {
+  width: 100%; height: 10rem;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+/* The diagram's PNGs are wide or square: each shows whole. */
+.doc .map-architecture figure img { object-fit: contain; }
+.doc .map-gallery .map-item > p { margin: 6px 0 0; font-size: 13.5px; }
+/* The landscape PNGs are tall: fitted whole, each would be a thin strip.
+   So they take the full width, one per row, and the picture on the page
+   shows the top left of the map. */
+.map-gallery.map-landscape { grid-template-columns: 1fr; }
+.doc .map-landscape figure img { height: 14rem; object-fit: cover; object-position: left top; }

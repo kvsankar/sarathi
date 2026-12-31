@@ -1,5 +1,8 @@
 {
   "default": true,
+  "MD010": {
+    "ignore_code_languages": ["tsv"]
+  },
   "MD013": false,
   "MD024": {
     "siblings_only": true

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Deep Research"
+  short_description: "Build a cited, project-scale research corpus"
+  default_prompt: "Use $deep-research to investigate this subject in depth and publish a cited, offline research corpus."

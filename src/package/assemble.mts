@@ -44,7 +44,7 @@ process.exitCode = await runStatus();
 
 await rm(bundle, { recursive: true, force: true });
 await mkdir(bundle, { recursive: true });
-// Only the skill sarathi goes in the npm package: work-sessions needs Python.
+// Only the skill sarathi goes in the npm package: the independent skills need Python.
 for (const directory of ["docs", "prompts", "skills/sarathi"])
   await copyTree(resolve(root, directory), resolve(bundle, directory));
 

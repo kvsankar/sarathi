@@ -95,6 +95,25 @@ test("work-sessions is a complete skill of its own", async () => {
   await stat(resolve(root, folder, "scripts/work.py"));
 });
 
+test("deep-research is a complete skill of its own", async () => {
+  const folder = "skills/deep-research";
+  const skill = await text(`${folder}/SKILL.md`);
+  const frontmatter = /^---\n(?<body>[\s\S]*?)\n---/u.exec(skill)?.groups?.body;
+  assert.ok(frontmatter);
+  assert.match(frontmatter, /^name: deep-research$/mu);
+  assert.match(frontmatter, /^license: MIT$/mu);
+  const description = /^description: (?<value>.+)$/mu.exec(frontmatter)?.groups
+    ?.value;
+  assert.ok(description && description.length <= 1_024);
+
+  for (const name of await readdir(resolve(root, folder, "references")))
+    assert.ok(skill.includes(`references/${name}`), name);
+  for (const match of skill.matchAll(
+    /`(?<path>(?:references|scripts)\/[\w./-]+\.(?:md|py))/gu,
+  ))
+    await stat(resolve(root, folder, match.groups?.path ?? ""));
+});
+
 test("documented local Markdown references resolve", async () => {
   const sources = ["AGENTS.md", "README.md", "skills/sarathi/SKILL.md"];
   for (const directory of ["docs", "prompts"]) {
