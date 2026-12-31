@@ -17,6 +17,8 @@ git log --oneline -3
 - **The server has commits that are not here:** this folder is older. Files without a commit in it can be old copies of
   work that is finished. Do not build on them. If there are none, `git merge --ff-only origin/<branch>` brings the folder
   up to date. If there are some, compare them with the server's branch, and ask the user before you drop any.
+- **The project has submodules:** after the merge, run `git submodule update --init --recursive`. Without it, a submodule that
+  stayed at its old commit looks like a change of yours. If one has work of its own, update only the others, by name.
 - **Both have commits of their own:** somebody has rebased or changed the branch.
   `git range-diff origin/<branch>...HEAD` shows which commits are the same work. Ask the user before you drop any.
 - **The note has files that this folder does not have like that:** `take` names them, and the command that shows one. The file
@@ -28,7 +30,8 @@ If a program of the old session still runs there, do not stop it. Ask the user.
 ## The Folder Is New
 
 - It has the branch from the server. Files that were saved with the note are there again, without a commit. Read what
-  `take` says about the server's branch.
+  `take` says about the server's branch. If it names files that were changed there too, compare each one before you go on:
+  `git show <commit>:<path>` shows the saved version.
 - Files that were never saved are only in the other place. Tell the user if the note or `start` names some.
 - If `take` refuses because the server does not have the branch, the work is only in the other place. Tell the user.
 - If the note says that a submodule has a note of its own, get a clone of the submodule's repository. Take the branch there, commit

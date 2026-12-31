@@ -780,6 +780,10 @@ def differing(folder, saved):
         found = sorted(between(folder, base, saved) & between(folder, saved, whole_tree(folder)))
     except (Refused, OSError, subprocess.CalledProcessError):
         return f"it is not known what. Look: git show --stat {saved}"
+    return listed(found, saved)
+
+
+def listed(found, saved):
     more = f" and {len(found) - 10} more" if len(found) > 10 else ""
     return f"{', '.join(found[:10])}{more}. To see one as it was saved: git show {saved}:<path>" if found else ""
 
@@ -812,8 +816,13 @@ def only_in(folder, branch, notes, saved):
 
 def in_submodules(at):
     """How many commits of submodules have not been pushed or saved, as far as this clone knows."""
-    return sum(int(output("rev-list", "--count", "HEAD", "--not", "--remotes", "--tags", "--glob=refs/work/*", at=Path(at) / name)) + in_submodules(Path(at) / name)
-               for name, used in submodules(at) if used)
+    total = 0
+    for name, used in submodules(at):
+        if used:
+            inner = Path(at) / name
+            count = int(output("rev-list", "--count", "HEAD", "--not", "--remotes", "--tags", "--glob=refs/work/*", at=inner))
+            total += (0 if count and given(inner) else count) + in_submodules(inner)
+    return total
 
 
 def take(args):
@@ -1071,27 +1080,44 @@ def made(main, folder, *how):
         raise
 
 
+def changes(at, one, other):
+    """Each path that differs, with what the second one has there, as update-index wants it."""
+    parts = names(output("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", one, other, at=at))
+    return {name: f"{what.split()[1]} {what.split()[3]}" for what, name in zip(parts[::2], parts[1::2])}
+
+
 def from_files(main, notes, branch, saved):
-    """Look at files that were saved with a note: what to say, and the commit of the local branch, which may move only if their commit has
-    all of its commits. Changes no branch."""
+    """Look at files that were saved with a note: what to say, the commit of the local branch, where the branch starts, and its files.
+    The local branch may move only if nothing of it gets lost. Changes no branch."""
+    base = output("rev-parse", f"{saved}~1", at=main)
     local = output("for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}", at=main)
-    if local and beyond(main, [local], {saved}):
+    there = "" if notes.alone else "".join(output("ls-remote", notes.url, f"refs/heads/{branch}", at=main, env=reach(main)).split()[:1])
+    if there:
+        output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", notes.url, there, at=main, env=reach(main))
+    went_on = there and there != base and not beyond(main, [base], {there})
+    if local and beyond(main, [local], {base, *([there] if went_on else [])}):
         raise Refused(f"{branch} exists here with commits that the saved files do not have. Look at them. To keep both, give this one another name first: "
                       f"git branch -m {branch} {branch}-2")
-    there = "" if notes.alone else "".join(output("ls-remote", notes.url, f"refs/heads/{branch}", at=main, env=reach(main)).split()[:1])
     source = "as the note has it. Files that had no commit have none again, and are staged"
     if not there and not notes.alone:
         source += f". {no_branch(branch)}"
-    if there and there not in output("rev-list", saved, at=main).split():
-        output("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", notes.url, there, at=main, env=reach(main))
-        source += f".\nThe server's branch is at {there}, and the saved files do not have that commit. "
-        if not beyond(main, commits(main, [f"{saved}~1"]), {there}):
-            source += ("The work went on there. The files of the note can be older or newer than that: compare each one, bring only what is newer on top of the "
-                       "server's branch, and do not replace the branch")
-        else:
-            source += (f"This is so after a rebase or an amend, but also when somebody else worked on it. Compare: git range-diff {there}...{branch}\n"
-                       f"Only if this folder has all of that work, push with --force-with-lease=refs/heads/{branch}:{there}")
-    return source, local
+    if went_on:
+        ours, theirs = changes(main, base, saved), changes(main, base, there)
+        source = "from the server's branch, which went on after the files were saved. Files that had no commit have none again, and are staged"
+        both = listed(sorted(name for name in ours if theirs.get(name, ours[name]) != ours[name]), saved)
+        if both:
+            source += (f".\nThese were changed there too, so the folder has the server's version. The saved one can be older or newer: compare them, and bring "
+                       f"what is missing: {both}")
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**ENV, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+            output("read-tree", there, at=main, env=env)
+            output("update-index", "-z", "--index-info", at=main, env=env, text="".join(f"{what}\t{name}\0" for name, what in ours.items() if name not in theirs))
+            return source, local, there, output("write-tree", at=main, env=env)
+    if there and beyond(main, [there], {base}):
+        source += (f".\nThe server's branch is at {there}, and the saved files do not have that commit. "
+                   f"This is so after a rebase or an amend, but also when somebody else worked on it. Compare: git range-diff {there}...{branch}\n"
+                   f"Only if this folder has all of that work, push with --force-with-lease=refs/heads/{branch}:{there}")
+    return source, local, base, saved
 
 
 def new_worktree(main, notes, branch, note, args, write):
@@ -1106,18 +1132,18 @@ def new_worktree(main, notes, branch, note, args, write):
         output("fetch", "--quiet", "--no-recurse-submodules", remote, at=main, env=reach(main))
     saved, local, created, moved = note["files"] if note else "", "", False, False
     if saved:
-        source, local = from_files(main, notes, branch, saved)
+        source, local, base, files = from_files(main, notes, branch, saved)
     else:
         source, created = bring(main, notes, branch)
     try:
         if saved:  # the branch never gets the unfinished commit itself
             if not local:
-                output("branch", "--no-track", branch, f"{saved}~1", at=main)
+                output("branch", "--no-track", branch, base, at=main)
                 created = True
             else:
                 moved = True  # before the step itself: a stop can come at any time, and the way back looks first
                 try:
-                    output("update-ref", f"refs/heads/{branch}", f"{saved}~1", local, at=main)  # only if nobody has moved it since
+                    output("update-ref", f"refs/heads/{branch}", base, local, at=main)  # only if nobody has moved it since
                 except subprocess.CalledProcessError:
                     moved = False
                     raise
@@ -1139,13 +1165,13 @@ def new_worktree(main, notes, branch, note, args, write):
             output("config", f"branch.{branch}.remote", remote, at=main)
         with made(main, folder, folder, branch), recorded(folder):
             if saved:
-                output("-c", "submodule.recurse=false", "read-tree", "--reset", "-u", saved, at=folder)
+                output("-c", "submodule.recurse=false", "read-tree", "--reset", "-u", files, at=folder)
             write()
     except BaseException:
         if created:
             output("branch", "-D", branch, at=main)
         elif moved:  # back, unless another session has committed on it
-            output("update-ref", f"refs/heads/{branch}", local, output("rev-parse", f"{saved}~1", at=main), at=main, ok=(0, 128))
+            output("update-ref", f"refs/heads/{branch}", local, base, at=main, ok=(0, 128))
         raise
     return source, folder
 
@@ -1299,7 +1325,27 @@ def on_servers(at):
         for url in {output("remote", "get-url", *how, remote, at=at) for how in ((), ("--push",))}:
             with contextlib.suppress(subprocess.CalledProcessError):
                 found |= on_server(at, remote, url)
-    return found
+    return found | given(at)
+
+
+def given(at):
+    """The commit of a shallow clone, if a server gives it. Such a clone does not know that the server's branches have it."""
+    if output("rev-parse", "--is-shallow-repository", at=at) != "true":
+        return set()
+    commit = output("rev-parse", "HEAD", at=at)
+    return {commit} if any(gives(output("remote", "get-url", one, at=at), commit) for one in output("remote", at=at).split()) else set()
+
+
+@functools.lru_cache(maxsize=None)
+def gives(url, commit):
+    """Asked from an empty repository, because Git does not ask for what it has."""
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            output("init", "--quiet", "--bare", empty)
+            output("fetch", "--quiet", "--depth=1", "--filter=tree:0", "--no-tags", url, commit, at=empty, env=reach(empty))
+        except subprocess.CalledProcessError:
+            return False
+    return True
 
 
 def history(at, head="HEAD"):

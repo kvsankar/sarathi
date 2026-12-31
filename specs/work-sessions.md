@@ -138,9 +138,10 @@ date and author, and the person decides.
 - **WS-26** `start` and `show` compare a folder with the server's branch. They say if the server has commits that the folder does
   not have, if both have some, or if the server has no such branch.
 - **WS-28** `take` brings back the files that the last note has. Files that had no commit have none again,
-  and no branch ever points to the unfinished commit that holds them. If the server's branch has other commits, the program
-  says so. It gives the push that replaces them only if the work did not just go on there. A local branch with commits
-  that the saved files do not have is never moved.
+  and no branch ever points to the unfinished commit that holds them. If the server's branch went on after they were saved, a new
+  folder starts there. It gets the saved files that this branch has not changed since, and the program names the others. If the
+  server's branch has other commits in place of these, the program says so, and gives the push that replaces them. A local branch with
+  commits that neither has is never moved.
 
 ## Clean-Up
 
@@ -187,7 +188,8 @@ date and author, and the person decides.
 - **WS-42** Later notes keep the saved files of earlier ones in their history. If the notes of a branch begin again on the
   server, the older ones stay in the clone at `refs/removed/work/`. They are not published again.
 - **WS-43** It refuses when a submodule in use holds work that is only on this machine, and names the submodule. If the history of
-  one that is not in use is in this folder, the list says that it is not saved. A new commit of a submodule is saved.
+  one that is not in use is in this folder, the list says that it is not saved. A new commit of a submodule is saved. A shallow
+  submodule does not know what the server's branches have, so the program asks the server for its commit.
 - **WS-48** In the middle of a rebase or a merge, a note can be saved, but no files.
 - **WS-44** Files that a sparse checkout leaves out are not deleted files. A folder that cannot be read is an error.
 - **WS-45** `--push` needs the name of that list, and refuses if anything in it has changed since. Nothing else is
