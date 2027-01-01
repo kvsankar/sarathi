@@ -290,6 +290,33 @@ class SendTest(Base):
                 thread.join()
         self.assertEqual(len(am.list_inbox(box, "builder")), 80)
 
+    def test_a_name_that_windows_refuses_for_a_moment(self):
+        """[AM-12] Windows refuses a name while another sender renames or removes that file."""
+        box = self.make_mailbox()
+        refusals = [PermissionError(errno.EACCES, "Permission denied")] * 3
+
+        def refuse_first(*args, **kwargs):
+            if refusals:
+                raise refusals.pop()
+            return open(*args, **kwargs)
+
+        with mock.patch.object(am, "WINDOWS", True), mock.patch.object(am.time, "sleep"), \
+                mock.patch.object(am, "open", refuse_first, create=True):
+            name = am.send(box, sender="planner", to="builder", kind="info", topic="t", body="x")
+        self.assertEqual(am.list_inbox(box, "builder"), [name])
+
+    def test_a_folder_that_refuses_every_name_is_an_error(self):
+        """[AM-11]"""
+        box = self.make_mailbox()
+        refused = PermissionError(errno.EACCES, "Permission denied")
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch.object(am, "WINDOWS", windows), \
+                    mock.patch.object(am.time, "sleep"), \
+                    mock.patch.object(am, "open", side_effect=refused, create=True):
+                with self.assertRaises(PermissionError):
+                    am.send(box, sender="planner", to="builder", kind="info", topic="t", body="x")
+        self.assertEqual(am.list_inbox(box, "builder"), [])
+
     def test_a_failed_send_leaves_nothing(self):
         """[AM-11]"""
         box = self.make_mailbox()

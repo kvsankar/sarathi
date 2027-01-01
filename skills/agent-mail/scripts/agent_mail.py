@@ -29,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+WINDOWS = os.name == "nt"
 MAILBOX_DIR = ".agent-mail"
 KINDS = (
     "builder-task", "info", "question", "answer", "blocked",
@@ -322,11 +323,24 @@ def _stamp():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _create(path):
+    """Open a new file. A name that is taken raises FileExistsError."""
+    for wait in [0.01] * 200 + [None]:
+        try:
+            return open(path, "x", encoding="utf-8", newline="\n")
+        except PermissionError:
+            # Windows refuses a name for a moment after another sender
+            # renamed or removed the file. Every other refusal is an error.
+            if not WINDOWS or wait is None:
+                raise
+            time.sleep(wait)
+
+
 def _deliver(inbox, name, text):
     """Write the message, or return False if the name is taken."""
     tmp, final = inbox / (name + ".tmp"), name + ".md"
     try:
-        handle = open(tmp, "x", encoding="utf-8", newline="\n")
+        handle = _create(tmp)
     except FileExistsError:
         return False
     try:
