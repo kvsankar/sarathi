@@ -61,6 +61,36 @@ jobs:
       - name: Test the skill
         run: python tests-python/run.py
 
+  agent-mail:
+    name: agent-mail, ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04 is the newest one that has Python 3.9.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        python: ["3.9", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install setfacl
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes acl
+
+      - name: Test the skill
+        env:
+          # A second account for the test with two accounts. Windows has none.
+          AGENT_MAIL_SECOND_ACCOUNT: ${{ runner.os != 'Windows' && 'daemon' || '' }}
+        run: python tests-python/test_agent_mail.py
+
   deep-research:
     name: deep-research, Python ${{ matrix.python }}
     # Ubuntu 24.04 packages pandoc 3.

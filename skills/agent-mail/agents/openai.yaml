@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Mail"
+  short_description: "Exchange messages with other agent sessions through a mailbox folder"
+  default_prompt: "Use $agent-mail to check my inbox in this project's mailbox and handle the waiting messages."

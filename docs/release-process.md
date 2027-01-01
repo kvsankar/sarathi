@@ -2,8 +2,8 @@
 
 Sarathi releases publish one coherent npm package containing the CLI, prompts, skill,
 compiled checkers, status renderer, installers, and documentation. The tag is also the version
-from which `gh skill install` takes the independent skills `work-sessions` and `deep-research`,
-which are not in the npm package.
+from which `gh skill install` takes the independent skills `work-sessions`, `agent-mail`, and
+`deep-research`, which are not in the npm package.
 
 ## Versioning
 
@@ -44,6 +44,7 @@ which are not in the npm package.
    npm ci
    npm run check
    python3 tests-python/test_work_sessions.py
+   python3 tests-python/test_agent_mail.py
    ```
 
 4. Build and inspect the exact package.

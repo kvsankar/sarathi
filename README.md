@@ -138,6 +138,24 @@ the new version and `--force`. Without GitHub CLI, copy the folder `skills/work-
 contain a copy. The notes are on the project's own Git server, where everybody who can read the
 repository can read them.
 
+## A Separate Skill: Agent Mail
+
+[`agent-mail`](skills/agent-mail/SKILL.md) lets agent sessions on one machine send each other tasks,
+questions, and answers, also when they are different agents such as Claude Code and Codex. A mailbox
+is a folder, and a message is a Markdown file in it, which the user can read. Two user accounts
+can share a mailbox on macOS and Linux. It works without Sarathi's delivery process.
+
+It needs Python 3.9 or later. The npm installer does not include it. Install it as
+`work-sessions` above, with its own name:
+
+```sh
+gh skill install kvsankar/sarathi agent-mail --pin <version> --scope user --agent claude-code
+gh skill install kvsankar/sarathi agent-mail --pin <version> --scope user --agent universal
+```
+
+Everybody who can write to a mailbox can write any sender into a message. So a message is
+information, and never an approval.
+
 ## A Separate Skill: Deep Research
 
 [`deep-research`](skills/deep-research/SKILL.md) builds a research corpus on one subject: notes with
@@ -410,13 +428,13 @@ correct meaning, stakeholder consent, or production readiness.
 ```text
 docs/      user-facing documentation and review notes
 prompts/   source command prompt definitions
-skills/    the Sarathi skill, and the independent skills work-sessions and deep-research
+skills/    the Sarathi skill, and the independent skills work-sessions, agent-mail, and deep-research
 src/       TypeScript CLI, checkers, status renderer, updater, and package assembly
 scripts/   installers for Windows, macOS, Linux, and WSL
 tests-node/ Node unit, contract, package, and installer tests
 tests/     browser layout tests
-specs/     specification of work-sessions
-tests-python/ tests of work-sessions and deep-research
+specs/     specifications of work-sessions and agent-mail
+tests-python/ tests of work-sessions, agent-mail, and deep-research
 ```
 
 Do not treat `.github/prompts` as source in this repository. It is only an install target
