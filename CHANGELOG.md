@@ -8,6 +8,8 @@ Release tags use `vMAJOR.MINOR.PATCH` and should match `package.json`.
 
 ## Unreleased
 
+## 0.15.0 - 2027-01-01
+
 ### Added
 
 - Add `work-sessions`, an independent skill to pause, resume, and hand over work on Git branches
