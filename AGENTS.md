@@ -7,8 +7,8 @@ Guidance for coding agents maintaining this repository.
 - `docs/`: shared process policy and user-facing guides.
 - `prompts/`: canonical `<stage>-<action>` command prompts.
 - `skills/sarathi/`: skill-specific definitions and metadata.
-- `skills/work-sessions/`: an independent skill, complete in its folder. Its requirements are in
-  `specs/work-sessions.md` and its tests in `tests-python/`.
+- `skills/work-sessions/`, `skills/agent-mail/`: independent skills, each complete in its folder.
+  Requirements are in `specs/`, tests in `tests-python/`.
 - `skills/deep-research/`: an independent skill, complete in its folder. Its tests are in
   `tests-python/deep-research/` and, for the tools that it copies into a corpus, in
   `skills/deep-research/assets/tools/`.
@@ -61,8 +61,8 @@ when needed. Put rules that a program can check in the TypeScript checker source
 - Of the delivery skills, only `sarathi` may start without being named. Generated command
   skills must be named explicitly, work across agent hosts, and use
   `sarathi-<stage>-<action>`.
-- Keep `work-sessions` usable without Sarathi and for every developer, system, and agent. Give
-  it no names of people, companies, machines, or projects. Change its specification first.
+- Keep `work-sessions` and `agent-mail` usable without Sarathi and for every developer, system, and
+  agent, with no names of people, companies, machines, or projects. Change the specification first.
 - Keep `deep-research` usable without Sarathi, with no names of private projects. A finished corpus
   must build without the skill, so the tools stay complete in `assets/`.
 - Update `CHANGELOG.md` for user-visible process, checker, installer, or skill changes.
@@ -81,8 +81,8 @@ npm ci
 npm run check
 ```
 
-Run `python3 tests-python/run.py` when changing `skills/work-sessions`, and
-`python3 tests-python/run_deep_research.py` when changing `skills/deep-research`.
+When changing an independent skill, run its tests with `python3`: `tests-python/run.py` for
+`work-sessions`, `tests-python/test_agent_mail.py`, or `tests-python/run_deep_research.py`.
 
 Run `npm run test:layout` when changing the workflow-status renderer, browser tests, or
 JavaScript dependencies. The Node suite owns portable skill metadata validation.

@@ -95,6 +95,22 @@ test("work-sessions is a complete skill of its own", async () => {
   await stat(resolve(root, folder, "scripts/work.py"));
 });
 
+test("agent-mail is a complete skill of its own", async () => {
+  const folder = "skills/agent-mail";
+  const skill = await text(`${folder}/SKILL.md`);
+  const frontmatter = /^---\n(?<body>[\s\S]*?)\n---/u.exec(skill)?.groups?.body;
+  assert.ok(frontmatter);
+  assert.match(frontmatter, /^name: agent-mail$/mu);
+  assert.match(frontmatter, /^license: MIT$/mu);
+  const description = /^description: (?<value>.+)$/mu.exec(frontmatter)?.groups
+    ?.value;
+  assert.ok(description && description.length <= 1_024);
+
+  for (const name of await readdir(resolve(root, folder, "references")))
+    assert.ok(skill.includes(`](references/${name})`), name);
+  await stat(resolve(root, folder, "scripts/agent_mail.py"));
+});
+
 test("deep-research is a complete skill of its own", async () => {
   const folder = "skills/deep-research";
   const skill = await text(`${folder}/SKILL.md`);

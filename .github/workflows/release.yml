@@ -37,6 +37,9 @@ jobs:
       - name: Test the skill work-sessions
         run: python3 tests-python/run.py
 
+      - name: Test the skill agent-mail
+        run: python3 tests-python/test_agent_mail.py
+
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 

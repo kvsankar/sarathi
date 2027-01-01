@@ -57,8 +57,9 @@ generated behavior instead of the surrounding prose.
 
 - Keep `sarathi` as the only delivery skill eligible for implicit invocation. The independent
   skill `work-sessions` may also start by itself, because saved work must be found before the
-  user names a skill. The independent skill `deep-research` may start for a request that asks for
-  in-depth research. Neither starts Sarathi's delivery process.
+  user names a skill. The independent skill `agent-mail` may start when a session exchanges
+  messages with another one, and `deep-research` for a request that asks for in-depth research.
+  None of them starts Sarathi's delivery process.
 - Limit implicit `sarathi` selection to Sarathi or managed delivery-workflow intent; an
   ordinary code-generation request is not enough.
 - Name standalone command skills `sarathi-<stage>-<action>` and require explicit invocation
