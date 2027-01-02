@@ -64,10 +64,22 @@ python scripts/new_corpus.py --upgrade ~/code/my-research          # list what w
 python scripts/new_corpus.py --upgrade ~/code/my-research --apply  # change it
 ```
 
-- **UPG-1.** Without `--apply` it lists each file in `tools/`, `templates/`
-  and `guides/` that is new or differs from the skill's copy, and changes
-  nothing.
-- **UPG-2.** With `--apply` it copies those files. It keeps the corpus's
+- **UPG-1.** Without `--apply` it changes nothing and lists the files in
+  `tools/`, `templates/` and `guides/` that differ from the skill's:
+
+  | State | Meaning |
+  |---|---|
+  | `new` | The corpus lacks the file and gets it |
+  | `changed` | The corpus gets the skill's copy |
+  | `merged` | The corpus gets the skill's copy with its own changes in it |
+  | `kept` | Only the corpus changed the file, so it stays |
+  | `conflict` | The corpus and the skill changed the same lines. A person chooses |
+  | `unknown` | The corpus has no record of the original (UPG-5) |
+  | `retired` | The skill no longer ships the file. It stays, and is listed this once |
+  | `add` | A line that `.gitignore` lacks |
+  | `record` | The record of the original files is written (UPG-4) |
+
+- **UPG-2.** With `--apply` it makes these changes. It keeps the corpus's
   own `SITE_TITLE`, `SOURCE_NOTE` and `CANONICAL_SITES` in
   `tools/build.py`, keeps files the skill does not ship (such as the
   corpus's figure scripts), and saves each file it replaces under
@@ -75,6 +87,27 @@ python scripts/new_corpus.py --upgrade ~/code/my-research --apply  # change it
   `.upgrade-backup/` to `.gitignore` when they are missing.
 - **UPG-3.** It never changes `content/`, the TSV files, `AGENTS.md` or
   `README.md`. Rebuild and run the tests afterwards.
+- **UPG-4.** It keeps every change that the corpus made to a shipped file,
+  such as an added function or a style rule. Only a deleted file comes back.
+  `.skill-base.zip` in the corpus holds the files as the skill shipped them,
+  so the upgrade can tell the corpus's changes from the skill's. Commit it,
+  and do not edit it. Merging needs Git. When the corpus and the skill
+  changed the same or neighbouring lines, `--apply` leaves both versions in
+  the file between `<<<<<<<` and `>>>>>>>`, names the file and ends with
+  status 1. Choose the right text and remove the marker lines. The next
+  upgrade does not start before that.
+- **UPG-5.** An older corpus has no `.skill-base.zip`. If one of its files
+  differs from the skill's, `--apply` changes nothing and ends with status 2,
+  until you say what the corpus started from. `--base <folder>` names a copy
+  of the skill at the version that made the corpus or last upgraded it. Old
+  text of the skill passes as the corpus's own when this version is wrong, so
+  read the `kept` and `merged` files. `--replace` gives up the corpus's own
+  changes to shipped files. Look at the differences before you use it.
+
+An upgrade brings tools and looks, not content. Pages written for an older
+version can fail the newer `check_notes.py`, and the rules for writing in the
+corpus's `AGENTS.md` stay the old ones until you update them. To bring old
+research up to date as well, follow `references/gap-review.md`.
 
 Pick the topics before fanning out. Use only as many as the subject needs:
 three to six is a useful starting range, while a broad field may justify more.

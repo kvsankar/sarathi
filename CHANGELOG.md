@@ -8,6 +8,21 @@ Release tags use `vMAJOR.MINOR.PATCH` and should match `package.json`.
 
 ## Unreleased
 
+### Added
+
+- Add `references/gap-review.md` to `deep-research`. It says how to find what an old corpus got
+  wrong or missed, and in which order to correct, research, upgrade, and rewrite it.
+
+### Fixed
+
+- Keep a corpus's own changes to its tools, templates, and guides when `deep-research` upgrades it
+  (`new_corpus.py --upgrade`). The upgrade used to replace these files, so it dropped added
+  functions, settings, and style rules. It now merges, which needs Git, and marks the lines that the
+  corpus and the skill both changed. New corpora have a record of their original files,
+  `.skill-base.zip`. When a corpus without one differs from the skill, the upgrade changes nothing
+  until `--base` names the version that made it or last upgraded it, or `--replace` gives up its
+  changes.
+
 ## 0.15.0 - 2027-01-01
 
 ### Added

@@ -15,14 +15,21 @@ from __future__ import annotations
 
 import argparse
 from datetime import date as calendar_date
+import io
+import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import zipfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ASSETS = HERE.parent / "assets"
-GUIDES = HERE.parent / "references"
+SKILL = HERE.parent
+ASSETS = SKILL / "assets"
+GUIDES = SKILL / "references"
 TOPIC_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 
 
@@ -332,6 +339,8 @@ The normaliser ships with no subject-specific substitutions.
 
 To bring the tools up to a newer version of the skill, run the skill's
 `scripts/new_corpus.py --upgrade <this folder>`, then again with `--apply`.
+It keeps this corpus's own changes to them. `.skill-base.zip` holds the files
+as the skill shipped them, which the upgrade needs: commit it, and don't edit it.
 '''
 
 
@@ -422,7 +431,7 @@ def write(path: Path, text: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# upgrade an existing corpus (UPG-1 to UPG-3, in SKILL.md)
+# upgrade an existing corpus (UPG-1 to UPG-5, in SKILL.md)
 # --------------------------------------------------------------------------- #
 
 # Settings in tools/build.py that belong to the corpus, not to the skill.
@@ -432,15 +441,83 @@ GITIGNORE_LINES = ("!content/**/*.html", ".upgrade-backup/")
 SKIP_PARTS = {"__pycache__"}
 
 
-def shipped_files() -> dict[str, Path]:
-    """Each file the skill copies into a corpus, by its path in the corpus."""
-    out: dict[str, Path] = {}
-    for src_root, dest in ((ASSETS / "tools", "tools"), (ASSETS / "templates", "templates"),
-                           (GUIDES, "guides")):
+# The shipped files as the skill wrote them into the corpus, before the corpus
+# changed any. Comparing with them tells the corpus's changes from the skill's.
+RECORD = ".skill-base.zip"
+
+
+def shipped_files(skill: Path = SKILL) -> dict[str, bytes]:
+    """Each file the skill copies into a corpus, by its path in the corpus.
+    Line ends are LF, so an install on Windows gives the same bytes."""
+    out: dict[str, bytes] = {}
+    for src_root, dest in ((skill / "assets" / "tools", "tools"),
+                           (skill / "assets" / "templates", "templates"),
+                           (skill / "references", "guides")):
         for src in sorted(src_root.rglob("*")):
             if src.is_file() and not SKIP_PARTS & set(src.parts) and src.suffix != ".pyc":
-                out[f"{dest}/{src.relative_to(src_root).as_posix()}"] = src
+                out[f"{dest}/{src.relative_to(src_root).as_posix()}"] = read_lf(src)
     return out
+
+
+def read_lf(path: Path) -> bytes:
+    """A text file with LF line ends. The skill ships text files only."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
+def read_record(root: Path) -> dict[str, bytes] | None:
+    if not (root / RECORD).is_file():
+        return None
+    with zipfile.ZipFile(root / RECORD) as z:
+        return {name: z.read(name) for name in z.namelist()}
+
+
+def record_bytes(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name in sorted(files):
+            # A fixed date, so the same files give the same archive.
+            z.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+def write_whole(path: Path, data: bytes) -> None:
+    """Replace a file in one step, so an interrupted upgrade leaves no half file."""
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_bytes(data)
+        if path.exists():
+            shutil.copymode(path, part)
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+# The lines that Git puts around the two versions of a conflict.
+MARKER_RE = re.compile(rb"^(?:<{7} .*|={7}|>{7} .*)$", re.M)
+
+
+def merge(mine: bytes, base: bytes, new: bytes) -> tuple[bytes, bool]:
+    """The skill's new file with the corpus's changes to `base` in it, and
+    whether both changed the same lines."""
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = []
+        for name, data in (("mine", mine), ("base", base), ("new", new)):
+            paths.append(str(Path(tmp) / name))
+            Path(paths[-1]).write_bytes(data)
+        try:
+            proc = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge-file", "-p",
+                                   "-L", "this corpus", "-L", "the original", "-L", "the skill",
+                                   *paths], capture_output=True)
+        except OSError as e:
+            raise RuntimeError(f"Git is needed to merge the corpus's own changes ({e})") from e
+    conflict = MARKER_RE.search(proc.stdout) is not None
+    # The status is the number of conflicts, or an error.
+    if (proc.returncode != 0) != conflict:
+        raise RuntimeError("Git could not merge the corpus's own changes: "
+                           + proc.stderr.decode("utf-8", "replace").strip())
+    return proc.stdout, conflict
 
 
 def assignments(source: str) -> dict[str, tuple[int, int]]:
@@ -471,56 +548,129 @@ def carry_settings(new_source: str, old_source: str) -> str:
     return "".join(new_lines)
 
 
-def upgrade(root: Path, apply: bool) -> int:
-    if not (root / "tools" / "build.py").is_file() or not (root / "content").is_dir():
-        print(f"error: {root} is not a corpus (no tools/build.py and content/)", file=sys.stderr)
+def plan_upgrade(root: Path, new_files: dict[str, bytes], base_files: dict[str, bytes] | None,
+                 replace: bool) -> list[tuple[str, str, bytes]]:
+    """(state, path in corpus, new bytes) of each file that differs from the skill's."""
+    plan = []
+    for rel, new in new_files.items():
+        if not (root / rel).exists():
+            plan.append(("new", rel, new))
+            continue
+        mine = read_lf(root / rel)
+        # A name that the record lacks is the corpus's own file: merging it
+        # with an empty original makes a conflict, so neither side is lost.
+        base = (base_files or {}).get(rel, b"")
+        if rel == "tools/build.py":
+            own = mine.decode("utf-8")
+            new = carry_settings(new.decode("utf-8"), own).encode("utf-8")
+            base = carry_settings(base.decode("utf-8"), own).encode("utf-8")
+        if mine == new:
+            continue
+        if replace or mine == base:
+            plan.append(("changed", rel, new))
+        elif base_files is None:
+            plan.append(("unknown", rel, new))
+        else:
+            merged, conflict = (mine, False) if new == base else merge(mine, base, new)
+            plan.append(("conflict" if conflict else "kept" if merged == mine else "merged",
+                         rel, merged))
+    return plan
+
+
+def upgrade(root: Path, apply: bool, base_skill: Path | None = None, replace: bool = False) -> int:
+    def stop(message: str) -> int:
+        print(f"error: {message}", file=sys.stderr)
         return 2
-    plan: list[tuple[str, str, bytes]] = []  # (state, path in corpus, new bytes)
-    for rel, src in shipped_files().items():
-        data = src.read_bytes()
-        dest = root / rel
-        if rel == "tools/build.py" and dest.exists():
-            data = carry_settings(data.decode("utf-8"),
-                                  dest.read_text(encoding="utf-8")).encode("utf-8")
-        if not dest.exists():
-            plan.append(("new", rel, data))
-        # A copy that differs only in line endings (an install on Windows
-        # writes CRLF) is the same file.
-        elif dest.read_bytes().replace(b"\r\n", b"\n") != data.replace(b"\r\n", b"\n"):
-            plan.append(("changed", rel, data))
+
+    if not (root / "tools" / "build.py").is_file() or not (root / "content").is_dir():
+        return stop(f"{root} is not a corpus (no tools/build.py and content/)")
+    try:
+        new_files = shipped_files()
+        marked = [rel for rel in new_files if (root / rel).is_file()
+                  and MARKER_RE.search(read_lf(root / rel))]
+        if marked and not replace:
+            return stop("these files have conflict markers. Choose the right text and remove "
+                        "the markers first: " + ", ".join(marked))
+        record = read_record(root)
+        base_files = record
+        if base_skill:
+            if record is not None:
+                return stop(f"the corpus has a record of its original files, {RECORD}, so it "
+                            "needs no --base")
+            if not (base_skill / "assets" / "tools" / "build.py").is_file():
+                return stop(f"{base_skill} is not a copy of this skill (no assets/tools/build.py)")
+            base_files = shipped_files(base_skill)
+            if base_files == new_files:
+                return stop(f"{base_skill} is the same version as this skill. --base names the "
+                            "older one that made the corpus or last upgraded it. If that is this "
+                            f"version, restore {RECORD} from the corpus's Git history.")
+        plan = plan_upgrade(root, new_files, base_files, replace)
+    except (zipfile.BadZipFile, zlib.error):
+        return stop(f"{RECORD} is damaged. Restore it from the corpus's Git history.")
+    except (SyntaxError, UnicodeDecodeError) as e:
+        return stop(f"nothing was changed. tools/build.py is not valid Python: {e}")
+    except (OSError, RuntimeError) as e:
+        return stop(f"nothing was changed. {e}")
+    kept = [rel for state, rel, _ in plan if state == "kept"]
+    plan = [item for item in plan if item[0] != "kept"]
+    retired = [rel for rel in base_files or {} if rel not in new_files and (root / rel).exists()]
     gitignore = root / ".gitignore"
     missing = []
     if gitignore.exists():
         have = gitignore.read_text(encoding="utf-8").splitlines()
         missing = [line for line in GITIGNORE_LINES if line not in have]
-    if not plan and not missing:
+    for rel in kept:
+        print(f"kept     {rel}")
+    if not plan and not missing and record == new_files:
         print("up to date")
         return 0
     for state, rel, _ in plan:
         print(f"{state:<8} {rel}")
+    for rel in retired:
+        print(f"retired  {rel}")
     for line in missing:
         print(f"add      .gitignore: {line}")
+    if record != new_files:
+        print(f"record   {RECORD}")
+    unknown = any(state == "unknown" for state, _, _ in plan)
+    if unknown:
+        print(f"This corpus has no {RECORD}, so its own changes to the files marked \"unknown\" "
+              "cannot be told from older text of the skill.", file=sys.stderr)
     if not apply:
-        print(f"{len(plan)} file(s) would change. Run again with --apply to change them.")
+        print(f"{len(plan)} shipped file(s) would change. Run again with --apply to change them.")
         return 0
+    if unknown:
+        return stop("nothing was changed. Name the version of the skill that made this corpus "
+                    "or last upgraded it with --base <folder>, or give up its own changes with --replace.")
     from datetime import datetime, timezone
-    backup = root / ".upgrade-backup" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    for state, rel, data in plan:
-        dest = root / rel
-        if state == "changed":
-            saved = backup / rel
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, saved)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-    if missing:
-        text = gitignore.read_text(encoding="utf-8")
-        if text and not text.endswith("\n"):
-            text += "\n"
-        gitignore.write_text(text + "".join(line + "\n" for line in missing),
-                             encoding="utf-8", newline="\n")
-    print(f"{len(plan)} file(s) changed. Replaced files are in {backup}." if plan
-          else "No file changed.")
+    backup = root / ".upgrade-backup" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    try:
+        # The record goes with the files: old files beside a new record would
+        # pass as the corpus's own changes.
+        for rel in [rel for state, rel, _ in plan if state != "new"] + [RECORD]:
+            if (root / rel).exists():
+                (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / rel, backup / rel)
+        for _, rel, data in plan:
+            write_whole(root / rel, data)
+        if missing:
+            text = gitignore.read_text(encoding="utf-8")
+            if text and not text.endswith("\n"):
+                text += "\n"
+            write_whole(gitignore, (text + "".join(line + "\n" for line in missing)).encode("utf-8"))
+        # Last, so an interrupted upgrade starts again from the old record.
+        write_whole(root / RECORD, record_bytes(new_files))
+    except OSError as e:
+        return stop(f"the upgrade stopped before its end: {e}. Run it again.")
+    print(f"{len(plan)} shipped file(s) changed.")
+    if backup.exists():
+        print(f"The replaced files are in {backup}. To undo the upgrade, put back all of them, "
+              f"delete the files listed as new, and delete {RECORD} if it is not among them.")
+    conflicts = [rel for state, rel, _ in plan if state == "conflict"]
+    if conflicts:
+        print("The corpus and the skill changed the same or neighbouring lines. Choose the right "
+              "text between <<<<<<< and >>>>>>>, and remove the marker lines, in: " + ", ".join(conflicts), file=sys.stderr)
+        return 1
     print("Rebuild, and run the tests: python -m unittest discover -s tools -p \"test_*.py\"")
     return 0
 
@@ -532,6 +682,10 @@ def main() -> int:
                     help="bring an existing corpus up to the skill's tools, templates and guides")
     ap.add_argument("--apply", action="store_true",
                     help="with --upgrade: make the changes, not only list them")
+    ap.add_argument("--base", metavar="DIR",
+                    help="with --upgrade: the version of the skill that made the corpus or last upgraded it")
+    ap.add_argument("--replace", action="store_true",
+                    help="with --upgrade: give up the corpus's own changes to shipped files")
     ap.add_argument("--dir", help="target directory")
     ap.add_argument("--title", help="site title")
     ap.add_argument("--description", default="Research towards a decision.",
@@ -544,8 +698,13 @@ def main() -> int:
                     help="ISO date for front matter (defaults to today's local date)")
     args = ap.parse_args()
 
+    if (args.base or args.replace) and not args.upgrade:
+        ap.error("--base and --replace need --upgrade")
+    if args.base and args.replace:
+        ap.error("--replace gives up the corpus's own changes, so it takes no --base")
     if args.upgrade:
-        return upgrade(Path(args.upgrade).expanduser().resolve(), args.apply)
+        return upgrade(Path(args.upgrade).expanduser().resolve(), args.apply,
+                       Path(args.base).expanduser().resolve() if args.base else None, args.replace)
     if not args.dir or not args.title:
         ap.error("--dir and --title are required to create a corpus")
     root = Path(args.dir).expanduser().resolve()
@@ -585,6 +744,7 @@ def main() -> int:
     shutil.copytree(ASSETS / "tools", root / "tools")
     shutil.copytree(ASSETS / "templates", root / "templates")
     shutil.copytree(GUIDES, root / "guides")
+    write_whole(root / RECORD, record_bytes(shipped_files()))
     build = root / "tools" / "build.py"
     build_source = build.read_text(encoding="utf-8")
     marker = 'SITE_TITLE = "{{SITE_TITLE}}"'
